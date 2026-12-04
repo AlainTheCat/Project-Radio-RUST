@@ -1,0 +1,262 @@
+[
+    {
+        "service_name": "ADO dab+        ",
+        "service_id": "0x0000F21B",
+        "component_id": "0x01FE000B",
+        "tune_index": "3",
+        "tune_frequency": "180064",
+        "eid": "0x49F0",
+        "component_label": "Grenoble-Etendu ",
+        "preset": ""
+    },
+    {
+        "service_name": "ALPES 1 GRENOBLE",
+        "service_id": "0x0000F431",
+        "component_id": "0x01FE000D",
+        "tune_index": "18",
+        "tune_frequency": "206352",
+        "eid": "0x4AF0 ",
+        "component_label": "Grenoble-Local  ",
+        "preset": ""
+    },
+    {
+        "service_name": "BEUR FM         ",
+        "service_id": "0x0000F229",
+        "component_id": "0x01FE0001",
+        "tune_index": "18",
+        "tune_frequency": "206352",
+        "eid": "0x4AF0",
+        "component_label": "Grenoble-Local  ",
+        "preset": ""
+    },
+    {
+        "service_name": "BLEU ISERE      ",
+        "service_id": "0x0000F209",
+        "component_id": "0x01FE0001",
+        "tune_index": "3",
+        "tune_frequency": "180064",
+        "eid": "0x49F0",
+        "component_label": "Grenoble-Etendu ",
+        "preset": ""
+    },
+    {
+        "service_name": "Campus Grenoble ",
+        "service_id": "0x0000F891",
+        "component_id": "0x01FE0009",
+        "tune_index": "18",
+        "tune_frequency": "206352",
+        "eid": "0x4AF0",
+        "component_label": "Grenoble-Local  ",
+        "preset": ""
+    },
+    {
+        "service_name": "CAPSAO          ",
+        "service_id": "0x0000F9F1",
+        "component_id": "0x01FE0003",
+        "tune_index": "3",
+        "tune_frequency": "180064",
+        "eid": "0x49F0",
+        "component_label": "Grenoble-Etendu ",
+        "preset": ""
+    },
+    {
+        "service_name": "CHERIEFMGRENOBLE",
+        "service_id": "0x0000F224",
+        "component_id": "0x01FE0006",
+        "tune_index": "18",
+        "tune_frequency": "206352",
+        "eid": "0x4AF0",
+        "component_label": "Grenoble-Local  ",
+        "preset": ""
+    },
+    {
+        "service_name": "FG. DJ Radio    ",
+        "service_id": "0x0000F22C",
+        "component_id": "0x01FE0002",
+        "tune_index": "18",
+        "tune_frequency": "206352",
+        "eid": "0x4AF0",
+        "component_label": "Grenoble-Local  ",
+        "preset": ""
+    },
+    {
+        "service_name": "HOT RADIO       ",
+        "service_id": "0x0000F880",
+        "component_id": "0x01FE000C",
+        "tune_index": "18",
+        "tune_frequency": "206352",
+        "eid": "0x4AF0",
+        "component_label": "Grenoble-Local  ",
+        "preset": ""
+    },
+    {
+        "service_name": "I S A           ",
+        "service_id": "0x0000F882",
+        "component_id": "0x01FE0007",
+        "tune_index": "18",
+        "tune_frequency": "206352",
+        "eid": "0x4AF0",
+        "component_label": "Grenoble-Local  ",
+        "preset": ""
+    },
+    {
+        "service_name": "J A Z Z RADIO   ",
+        "service_id": "0x0000F22F",
+        "component_id": "0x01FE0008",
+        "tune_index": "3",
+        "tune_frequency": "180064",
+        "eid": "0x49F0",
+        "component_label": "Grenoble-Etendu ",
+        "preset": ""
+    },
+    {
+        "service_name": "MAX RADIO       ",
+        "service_id": "0x0000F8A1",
+        "component_id": "0x01FE000A",
+        "tune_index": "18",
+        "tune_frequency": "206352",
+        "eid": "0x4AF0",
+        "component_label": "Grenoble-Local  ",
+        "preset": ""
+    },
+    {
+        "service_name": "Melody          ",
+        "service_id": "0x0000F9F5",
+        "component_id": "0x01FE0005",
+        "tune_index": "3",
+        "tune_frequency": "180064",
+        "eid": "0x49F0",
+        "component_label": "Grenoble-Etendu ",
+        "preset": ""
+    },
+    {
+        "service_name": "New's FM        ",
+        "service_id": "0x0000F895",
+        "component_id": "0x01FE000B",
+        "tune_index": "18",
+        "tune_frequency": "206352",
+        "eid": "0x4AF0",
+        "component_label": "Grenoble-Local  ",
+        "preset": ""
+    },
+    {
+        "service_name": "NOSTALGIGRENOBLE",
+        "service_id": "0x0000F218",
+        "component_id": "0x01FE0005",
+        "tune_index": "18",
+        "tune_frequency": "206352",
+        "eid": "0x4AF0",
+        "component_label": "Grenoble-Local  ",
+        "preset": ""
+    },
+    {
+        "service_name": "NRJ GRENOBLE    ",
+        "service_id": "0x0000F220",
+        "component_id": "0x01FE0004",
+        "tune_index": "18",
+        "tune_frequency": "206352",
+        "eid": "0x4AF0",
+        "component_label": "Grenoble-Local  ",
+        "preset": ""
+    },
+    {
+        "service_name": "OUI FM dab+     ",
+        "service_id": "0x0000F21D",
+        "component_id": "0x01FE000A",
+        "tune_index": "3",
+        "tune_frequency": "180064",
+        "eid": "0x49F0",
+        "component_label": "Grenoble-Etendu ",
+        "preset": ""
+    },
+     {
+        "service_name": "R K S           ",
+        "service_id": "0x0000F8A7",
+        "component_id": "0x01FE0008",
+        "tune_index": "18",
+        "tune_frequency": "206352",
+        "eid": "0x4AF0",
+        "component_label": "Grenoble-Local  ",
+        "preset": ""
+    },
+    {
+        "service_name": "Radio ORIENT    ",
+        "service_id": "0x0000F22B",
+        "component_id": "0x01FE0006",
+        "tune_index": "3",
+        "tune_frequency": "180064",
+        "eid": "0x49F0",
+        "component_label": "Grenoble-Etendu ",
+        "preset": ""
+    },
+    {
+        "service_name": "RADIO PITCHOUN  ",
+        "service_id": "0x0000F8FE",
+        "component_id": "0x01FE0003",
+        "tune_index": "18",
+        "tune_frequency": "206352",
+        "eid": "0x4AF0",
+        "component_label": "Grenoble-Local  ",
+        "preset": ""
+    },
+    {
+        "service_name": "RADIO SCOOP     ",
+        "service_id": "0x0000F865",
+        "component_id": "0x01FE0002",
+        "tune_index": "3",
+        "tune_frequency": "180064",
+        "eid": "0x49F0",
+        "component_label": "Grenoble-Etendu ",
+        "preset": ""
+    },
+    {
+        "service_name": "RCF ISERE       ",
+        "service_id": "0x0000F20C",
+        "component_id": "0x01FE000C",
+        "tune_index": "3",
+        "tune_frequency": "180064",
+        "eid": "0x49F0",
+        "component_label": "Grenoble-Etendu ",
+        "preset": ""
+    },
+    {
+        "service_name": "SUD RADIO       ",
+        "service_id": "0x0000F650",
+        "component_id": "0x01FE0007",
+        "tune_index": "3",
+        "tune_frequency": "180064",
+        "eid": "0x49F0",
+        "component_label": "Grenoble-Etendu ",
+        "preset": ""
+    },
+    {
+        "service_name": "TONIC RADIO     ",
+        "service_id": "0x0000F887",
+        "component_id": "0x01FE000D",
+        "tune_index": "3",
+        "tune_frequency": "180064",
+        "eid": "0x49F0",
+        "component_label": "Grenoble-Etendu ",
+        "preset": ""
+    },
+    {
+        "service_name": "TSF JAZZ        ",
+        "service_id": "0x0000F223",
+        "component_id": "0x01FE0004",
+        "tune_index": "3",
+        "tune_frequency": "180064",
+        "eid": "0x49F0",
+        "component_label": "Grenoble-Etendu ",
+        "preset": ""
+    },
+    {
+        "service_name": "VIRAGE RADIO    ",
+        "service_id": "0x0000F835",
+        "component_id": "0x01FE0009",
+        "tune_index": "3",
+        "tune_frequency": "180064",
+        "eid": "0x49F0",
+        "component_label": "Grenoble-Etendu ",
+        "preset": ""
+    }
+]

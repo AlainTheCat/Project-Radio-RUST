@@ -1,0 +1,1413 @@
+// use eframe::{egui::{self, accesskit::AriaCurrent::False}, wgpu::wgc::instance::CreateSurfaceError::FailedToCreateSurfaceForAnyBackend};
+use eframe::egui;
+use egui_extras::{Column, TableBuilder};
+use serde::Deserialize;
+use std::error::Error;
+use std::fs;
+use hidapi::HidApi;
+
+const VID: u16 = 0x1234; 
+const PID: u16 = 0x4684; 
+
+const REPORT_SIZE: usize = 64; // Taille du rapport selon votre descripteur HID
+const NB_ROW: usize = 40; // Taille du tableau dans la fenêtre Scan
+
+const FIELD_MARGIN: f32 = 10.0;
+
+
+const DLS_ASCII: [u8; 256] = [
+            32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32,
+            32, 32, 32, 32, 32, 32, 32, 32, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47,
+            48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71,
+            72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90, 91, 92, 93, 94, 95,
+            96, 97, 98, 99, 100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115,
+            116, 117, 118, 119, 120, 121, 122, 123, 124, 125, 126, 32, 225, 224, 233, 232, 237, 236, 243,
+            242, 250, 249, 209, 199, 32, 223, 161, 32, 226, 228, 234, 235, 238, 239, 244, 246, 251, 252, 241,
+            231, 32, 32, 32, 32, 170, 32, 169, 137, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 186, 185,
+            178, 179, 177, 32, 32, 32, 181, 191, 247, 176, 188, 189, 190, 167, 193, 192, 201, 200, 205, 204,
+            211, 210, 218, 217, 32, 32, 154, 142, 208, 32, 194, 196, 202, 203, 206, 207, 212, 214, 219, 220,
+            32, 32, 32, 158, 32, 32, 32, 197, 198, 140, 32, 253, 213, 216, 254, 32, 32, 32, 32, 32, 32, 32,
+            227, 229, 230, 156, 32, 253, 245, 248, 32, 32, 32, 32, 32, 32, 32, 32];
+
+#[derive(PartialEq, Clone, Copy)]
+enum Page {
+    FmRadio,
+    DabRadio,
+}
+
+#[derive(Debug, Deserialize)]
+struct Preset {
+    id: u32,
+    channel: f32,
+    enable: bool,
+    name: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct Service {
+    service_name: String,
+    service_id: String,
+    component_id: String,
+    tune_index: String,
+    tune_frequency: String,
+    eid: String,
+    component_label: String,
+    preset: String,
+}
+
+fn load_items(path: &str) -> Result<Vec<Preset>, Box<dyn Error>> {
+    let content = fs::read_to_string(path)?;
+    let stations: Vec<Preset> = serde_json::from_str(&content)?;
+    Ok(stations)
+}
+
+fn load_services(path: &str) -> Result<Vec<Service>, Box<dyn Error>> {
+    let content = fs::read_to_string(path)?;
+    let services: Vec<Service> = serde_json::from_str(&content)?;
+    Ok(services)
+}
+
+// let presets = load_items("stations.json");
+
+// #[derive(Default)]
+struct MyApp {
+    page: Page,
+    // Bottom Panel
+    device: String,
+    status1: String,
+    status2: String,
+    status3: String,
+    status4: String,
+    buffer_out: Vec<u8>,
+    // Central Panel Page FmRadio
+    program_service: String,
+    frequency: f32,
+    text_a: String,
+    text_b: String,
+    // mjd: u32,
+    rssi: u32,
+    snr: u32,
+    multipath: u32,
+    stereo_blend: u32,
+    frequency_offset: u32,
+    soft_mute: u32,
+    high_cut: f32,
+    program_id: String,
+    program_type: String,
+    di: u32,
+    stereo: String,
+    head: String,
+    compressed: String,
+    dynamic: String,
+    ta: String,
+    tp: String,
+    ms: String,
+    threshold: u8,
+    mono: bool,
+    mute: bool,
+    output: String,
+    volume: u32,
+    presets: Vec<Preset>,
+    preset_name: String,
+    emphasis: String,
+    message: String,
+
+    // Central Panel Page DabRadio
+    service_list_not_available: bool,
+    services: Vec<Service>,
+    service_name: String,
+    service_id: String,
+    component_id: String,
+    eid: String,
+    component_label: String,
+    service: String,
+    tune_frequency: String,
+    tune_index: String,
+    current_service: String,
+    date_time: String,
+    title: String,
+    artist: String,
+    title_artist: bool,
+    nb_service_dab: u32,
+    valid_dab: u32,
+    rssi_dab: u32,
+    snr_dab: u32,
+    cnr_dab: u32,
+    fic_quality_dab: u32,
+    jack_status: u32,
+    mono_dab: bool,
+    mute_dab: bool,
+    output_dab: String,
+    chemin_image: String,
+    index_image: u32,
+    picture_name: String,
+    message_dab: String,
+    scan_loading: bool,
+    bit_rate: u32,
+    sample_rate: f32,
+    audio_info: String,
+    image_start: bool,
+    dls_type: u32,
+    dls_length: u32,
+    dynamic_label: String,
+    pad_data_type: u32,
+    pay_load_length: u32,
+    mot_sls_type:u32,
+    sls_length: u32,
+    packet_index: u32,
+
+    // Left Panel
+    // submitted: bool,
+    show_settings: bool,
+    dark_mode: bool,
+    selected_page: String,
+    
+    // Scan
+    rows_scan: Vec<Service>,
+    scan_command: bool,
+    scanning: String,
+    scan_progress: f32,
+    total_services: u32,
+}
+
+impl MyApp {
+
+    fn page1_ui(&mut self, ui: &mut egui::Ui) {
+        ui.vertical_centered(|ui| {
+            ui.add_space(20.0);
+            ui.heading(if self.selected_page.trim().is_empty() {
+                "FM Radio"
+            } else {
+                &self.selected_page
+            });
+        });
+        ui.add_space(20.0);
+
+        let date: String = self.date(60136);
+        let time = "15:16";
+        ui.add_space(FIELD_MARGIN);
+        let mut message_ref: &str = &self.message;
+        ui.horizontal(|ui|{
+            ui.label("Current order: ");
+            ui.add(
+                egui::TextEdit::singleline(&mut message_ref)
+                .desired_width(200.0),
+                );
+        });
+
+        ui.horizontal(|ui| {
+            if ui.button("Seek Down").clicked() {
+            self.seek_down();
+        }
+        if ui.button("Tune Down").clicked() {
+            self.tune_down();
+        }
+        if ui.button("Tune Up").clicked() {
+            self.tune_up();
+        }
+        if ui.button("Seek Up").clicked() {
+            self.seek_up();
+        }
+        });
+        
+        ui.horizontal(|ui|{
+            egui::Grid::new("Date and Time")
+            .num_columns(2)
+            .show(ui, |ui| {
+                ui.label("Date and Time: ");
+                ui.label(date);
+                ui.label(time);
+                ui.end_row();
+            });
+        });
+        ui.horizontal(|ui| {
+
+            ui.label("Program ID :");
+            let mut program_id_ref: &str = &self.program_id;
+            ui.add(
+                egui::TextEdit::singleline(&mut program_id_ref)
+                .desired_width(100.0),
+            );
+            ui.label("Program Type :");
+            let mut program_type_ref: &str = &self.program_type;
+            ui.add(
+                egui::TextEdit::singleline(&mut program_type_ref)
+                .desired_width(200.0),
+            );
+        });
+        ui.horizontal(|ui| {
+            ui.label("Programme Service: ");
+            let mut program_service_ref: &str = &self.program_service;
+            ui.add(
+                egui::TextEdit::singleline(&mut program_service_ref)
+                .desired_width(200.0),
+            );
+            ui.label("Frequency: ");
+            let mut frequency_ref: &str = &(self.frequency.to_string() + " Mhz");
+            ui.add(
+                egui::TextEdit::singleline(&mut frequency_ref)
+                .desired_width(200.0),
+            );
+        });
+        ui.add_space(FIELD_MARGIN);
+        ui.horizontal(|ui| {
+            ui.label("Text: ");
+            let mut text_a_ref: &str = &self.text_a;
+            ui.add(
+                egui::TextEdit::singleline(&mut text_a_ref)
+                .desired_width(400.0),
+            );
+            // ui.text_edit_singleline(&mut self.text_a);
+        });
+        ui.add_space(FIELD_MARGIN);
+        ui.horizontal(|ui| {
+            ui.label("Text: ");
+            let mut text_b_ref: &str = &self.text_b;
+            ui.add(
+                egui::TextEdit::singleline(&mut text_b_ref)
+                .desired_width(400.0),
+            );
+            // ui.text_edit_singleline(&mut self.text_b);
+        });
+        ui.add_space(FIELD_MARGIN);
+        let mono_changed= ui.checkbox(&mut self.mono, "Mono / Stereo");
+        if mono_changed.changed() {
+            self.on_mono_changed();
+        }
+        let mute_changed = ui.checkbox(&mut self.mute, "Mute or not");
+        if mute_changed.changed() {
+            self.on_mute_changed();
+        }
+        ui.horizontal(|ui| {
+            ui.label("Output: ");
+            let mut output_ref: &str = &self.output;
+            ui.add(
+                egui::TextEdit::singleline(&mut output_ref)
+                .desired_width(100.0),
+            );
+        });
+        ui.add(egui::Slider::new(&mut self.volume, 1..=255).text("Volume"));
+        ui.add_space(FIELD_MARGIN);
+        egui::ComboBox::from_label("De-emphasis")
+            .selected_text(if self.emphasis.is_empty() {
+                "Select De-emphasis"
+            } else {
+                &self.emphasis
+            })
+            .show_ui(ui, |ui| {
+                ui.selectable_value(&mut self.emphasis, "Europe".to_string(), "Europe");
+                ui.selectable_value(&mut self.emphasis, "USA".to_string(), "USA");
+            });
+        ui.add_space(FIELD_MARGIN);
+        egui::ComboBox::from_label("Seek Threshold")
+            .selected_text(self.threshold.to_string())
+            .show_ui(ui, |ui| {
+                for n in 0..=99 {
+                    ui.selectable_value(&mut self.threshold, n, n.to_string());
+                }
+            });
+        ui.add_space(FIELD_MARGIN);
+        egui::ComboBox::from_label("Presets")
+            .selected_text(if self.preset_name.is_empty() {
+                "Select Preset"
+            } else {
+                &self.preset_name
+            })
+            .show_ui(ui, |ui| {
+                for preset in &self.presets {
+                    let name = preset.name.trim().to_string();
+                    ui.selectable_value(&mut self.preset_name, name.clone(), name.clone());
+                }
+            });
+        ui.add_space(FIELD_MARGIN);
+        ui.horizontal(|ui| {
+            ui.label("DI Codes: ");
+            let mut di_ref: &str = &self.di.to_string();
+            ui.add(
+                egui::TextEdit::singleline(&mut di_ref)
+                .desired_width(20.0),
+            );
+            let mut stereo_ref: &str = &self.stereo;
+            ui.add(
+                egui::TextEdit::singleline(&mut stereo_ref)
+                .desired_width(50.0),
+            );
+            let mut head_ref: &str = &self.head;
+            ui.add(
+                egui::TextEdit::singleline(&mut head_ref)
+                .desired_width(150.0),
+            );
+            let mut compressed_ref: &str = &self.compressed;
+            ui.add(
+                egui::TextEdit::singleline(&mut compressed_ref)
+                .desired_width(150.0),
+            );
+            let mut dynamic_ref: &str = &self.dynamic;
+            ui.add(
+                egui::TextEdit::singleline(&mut dynamic_ref)
+                .desired_width(100.0),
+            );
+
+        });
+        ui.add_space(FIELD_MARGIN);
+        ui.horizontal(|ui| {
+            ui.label("Flags: ");
+            let mut ta_ref: &str = &self.ta;
+            ui.add(
+                egui::TextEdit::singleline(&mut ta_ref)
+                .desired_width(50.0),
+            );
+            let mut tp_ref: &str = &self.tp;
+            ui.add(
+                egui::TextEdit::singleline(&mut tp_ref)
+                .desired_width(50.0),
+            );
+            let mut ms_ref: &str = &self.ms;
+            ui.add(
+                egui::TextEdit::singleline(&mut ms_ref)
+                .desired_width(50.0),
+            );
+        });
+        ui.add_space(FIELD_MARGIN);
+
+        // Status
+        self.rssi = 51;
+        self.snr = 35;
+        self.multipath = 1;
+        self.stereo_blend = 100;
+        self.frequency_offset = 52;
+        self.soft_mute = 0;
+        self.high_cut = 20.0;
+        let rssi_str = self.rssi.to_string();
+        let snr_str = self.snr.to_string();
+        let multipath_str = self.multipath.to_string();
+        let stereo_blend_str = self.multipath.to_string();
+        let frequency_offset_str = self.frequency_offset.to_string();
+        let soft_mute_str = self.soft_mute.to_string();
+        let high_cut_str = self.high_cut.to_string();
+        ui.add(egui::ProgressBar::new(self.rssi as f32 / 100.0).show_percentage().text(format!("RSSI: {rssi_str} dbµV")));
+        ui.add(egui::ProgressBar::new(self.snr as f32 / 100.0).show_percentage().text(format!("SNR: {snr_str} db")));
+        ui.add(egui::ProgressBar::new(self.multipath as f32 / 100.0).show_percentage().text(format!("Multipath: {multipath_str}")));
+        ui.add(egui::ProgressBar::new(self.stereo_blend as f32 / 100.0).show_percentage().text(format!("Stereo Blend: {stereo_blend_str} %")));
+        ui.add(egui::ProgressBar::new(self.frequency_offset as f32 / 100.0).show_percentage().text(format!("Frequency Offset: {frequency_offset_str} BPPM")));
+        ui.add(egui::ProgressBar::new(self.soft_mute as f32 / 100.0).show_percentage().text(format!("Soft Mute: {soft_mute_str} db")));
+        ui.add(egui::ProgressBar::new(self.high_cut / 100.0).show_percentage().text(format!("High Cut: {high_cut_str} kHz")));
+    }
+
+    fn page2_ui(&mut self, ui: &mut egui::Ui) {
+        self.open_dab();
+        ui.vertical_centered(|ui| {
+            ui.add_space(20.0);
+            ui.heading(if self.selected_page.trim().is_empty() {
+                "DAB+ Radio"
+            } else {
+                &self.selected_page
+            });
+             ui.label("Work in progress");
+        });
+        ui.add_space(FIELD_MARGIN);
+        let mut message_dab_ref: &str = &self.message_dab;
+        ui.horizontal(|ui|{
+            ui.label("Current order: ");
+            ui.add(
+                egui::TextEdit::singleline(&mut message_dab_ref)
+                .desired_width(200.0),
+                );
+        });
+
+        // let date_dab: String = self.date(60136);
+        // let time_dab = "15:16";
+        // ui.horizontal(|ui|{
+        //     egui::Grid::new("Date and Time")
+        //     .num_columns(2)
+        //     .show(ui, |ui| {
+        //         ui.label("Date and Time: ");
+        //         ui.label(date_dab);
+        //         ui.label(time_dab);
+        //         ui.end_row();
+        //     });
+        // });
+        ui.label("Date and Time: ");
+        ui.horizontal(|ui| {
+            let mut date_time_ref:&str = &self.date_time;
+            ui.add(
+                egui::TextEdit::singleline(&mut date_time_ref)
+                .desired_width(600.0),
+            )
+        });
+         
+        ui.add_space(FIELD_MARGIN);
+        ui.horizontal(|ui| {
+            if ui.button("Scan").clicked() {
+            self.scan();
+            }
+        });
+        let uri = format!("file:///{}", self.chemin_image);
+        ui.add(
+        egui::Image::new(uri)
+            .fit_to_exact_size(egui::vec2(320.0, 240.0)),
+        );
+        ui.add_space(FIELD_MARGIN);
+        ui.horizontal(|ui| {
+            let mut index_image_ref: &str = &self.index_image.to_string();
+            ui.add(
+                egui::TextEdit::singleline(&mut index_image_ref)
+                .desired_width(100.0),
+            );
+            let mut picture_name_ref: &str = &self.picture_name;
+            ui.add(
+                egui::TextEdit::singleline(&mut picture_name_ref)
+                .desired_width(500.0),
+            );
+        });
+
+
+
+        ui.add_space(FIELD_MARGIN);
+        egui::ComboBox::from_label("Service Name")
+            .selected_text(if self.service_name.is_empty() {
+                "Select Service"
+            } else {
+                &self.service_name
+            })
+            .show_ui(ui, |ui| {
+                for service in &self.services {
+                    let name = service.service_name.trim().to_string();
+                    ui.selectable_value(&mut self.service_name, name.clone(), name.clone());
+                }
+            });
+        ui.add_space(FIELD_MARGIN);
+        ui.horizontal(|ui| {
+            ui.label("Current Service: ");
+            let mut current_service_ref: &str = &self.current_service;
+            ui.add(
+                egui::TextEdit::singleline(&mut current_service_ref)
+                .desired_width(400.0),
+            );
+        });
+        ui.add_space(FIELD_MARGIN);
+        ui.horizontal(|ui| {
+            ui.label("Title: ");
+            let mut title_ref: &str = &self.title;
+            ui.add(
+                egui::TextEdit::singleline(&mut title_ref)
+                .desired_width(800.0),
+            );
+        });
+        ui.add_space(FIELD_MARGIN);
+        ui.horizontal(|ui| {
+            ui.label("Artist: ");
+            let mut artist_ref: &str = &self.artist;
+            ui.add(
+                egui::TextEdit::singleline(&mut artist_ref)
+                .desired_width(800.0),
+            );
+        });
+        ui.add_space(FIELD_MARGIN);
+        ui.horizontal(|ui| {
+            ui.label("Dynamic Label: ");
+            let mut dynamic_label_ref: &str = &self.dynamic_label;
+            ui.add(
+                egui::TextEdit::singleline(&mut dynamic_label_ref)
+                .desired_width(800.0),
+            );
+        });
+        ui.add_space(FIELD_MARGIN);
+        let title_artist_changed= ui.checkbox(&mut self.title_artist, "Artist / Title");
+        if title_artist_changed.changed() {
+            self.on_title_artist_changed();
+        }
+
+        ui.add_space(FIELD_MARGIN);
+        let mono_dab_changed= ui.checkbox(&mut self.mono_dab, "Mono / Stereo");
+        if mono_dab_changed.changed() {
+            self.on_mono_dab_changed();
+        }
+        let mute_dab_changed = ui.checkbox(&mut self.mute_dab, "Mute or not");
+        if mute_dab_changed.changed() {
+            self.on_mute_dab_changed();
+        }
+        ui.horizontal(|ui| {
+            ui.label("Output: ");
+            let mut output_dab_ref: &str = &self.output_dab;
+            ui.add(
+                egui::TextEdit::singleline(&mut output_dab_ref)
+                .desired_width(100.0),
+            );
+        });
+        ui.add(egui::Slider::new(&mut self.volume, 1..=255).text("Volume"));
+
+        ui.add_space(FIELD_MARGIN);
+        ui.label("Audio Info:: ");
+        ui.horizontal(|ui| {
+            let mut audio_info_ref:&str = &self.audio_info;
+            ui.add(
+                egui::TextEdit::singleline(&mut audio_info_ref)
+                .desired_width(600.0),
+            )
+        });
+        ui.add_space(FIELD_MARGIN);
+        // Status
+        self.rssi_dab = 51;
+        self.snr_dab = 35;
+        self.cnr_dab = 24;
+        self.fic_quality_dab = 24;
+        let rssi_dab_str = self.rssi_dab.to_string();
+        let snr_dab_str = self.snr_dab.to_string();
+        let cnr_dab_str = self.cnr_dab.to_string();
+        let fic_quality_dab_str = self.fic_quality_dab.to_string();
+        ui.add(egui::ProgressBar::new(self.rssi as f32 / 100.0).show_percentage().text(format!("RSSI: {rssi_dab_str} dbµV")));
+        ui.add(egui::ProgressBar::new(self.snr as f32 / 100.0).show_percentage().text(format!("SNR: {snr_dab_str} db")));
+        ui.add(egui::ProgressBar::new(self.multipath as f32 / 100.0).show_percentage().text(format!("Multipath: {cnr_dab_str} db")));
+        ui.add(egui::ProgressBar::new(self.stereo_blend as f32 / 100.0).show_percentage().text(format!("Stereo Blend: {fic_quality_dab_str} %")));
+
+        ui.add_space(FIELD_MARGIN);
+
+        ui.horizontal(|ui| {
+            if ui.button("Test Scan").clicked() {
+                self.scan();
+            }
+            if ui.button("Test List not available").clicked() {
+                self.dab_check_service_list();
+            }
+            if ui.button("Test Service Info").clicked() {
+                let buffer_in: Vec<u8> = vec! [0xC0, 0x81, 0x80, 0x00, 0xC0, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x54, 0x53,
+                    0x46, 0x20, 0x4A, 0x41, 0x5A, 0x5A, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20,
+                    0x00, 0xFF, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
+                self.dab_get_service_info(&buffer_in);
+            }
+            if ui.button("Test Date/Time").clicked() {
+                let buffer_in: Vec<u8> = vec! [0xBC, 0x81, 0x80, 0x00, 0xC0, 0x00, 0x00, 0x00, 0xE7, 0x07, 0x05, 0x0E, 0x0A, 0x04, 0x25,
+                    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+                    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
+                self.dab_get_time(&buffer_in);
+            }
+            if ui.button("Test Audio Info").clicked() {
+                let buffer_in: Vec<u8> = vec![0xBD, 0x81, 0x80, 0x00, 0xC0, 0x00, 0x00, 0x00, 0x58, 0x00, 0x80, 0xBB, 0x26, 0x00,
+                    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+                    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
+                self.on_read(&buffer_in);
+            }
+        });
+        ui.horizontal(|ui| {
+            if ui.button("Test Get Digital Service").clicked() {
+                let buffer_in: Vec<u8> = vec! [0x84, 0x81, 0x80, 0x00, 0xC0, 0x00, 0x00, 0x20, 0x01, 0x00, 0x03, 0x80, 0x23, 0xF2,
+                             0x00, 0x00, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x2F, 0x00, 0x00, 0x00, 0x00, 0x00,
+                             0x00, 0x00, 0x4C, 0x45, 0x41, 0x4E, 0x20, 0x4F, 0x4E, 0x20, 0x4D, 0x45];
+                self.on_read(&buffer_in);
+                let buffer_in: Vec<u8> = vec! [0x84, 0x81, 0x80, 0x00, 0xC0, 0x00, 0x01, 0x20, 0x20, 0x2D, 0x20, 0x54, 0x48, 0x4F,
+                             0x4D, 0x41, 0x53, 0x20, 0x45, 0x4E, 0x48, 0x43, 0x4F, 0x20, 0x2F, 0x20, 0x53, 0x54,
+                             0x45, 0x50, 0x48, 0x41, 0x4E, 0x45, 0x20, 0x4B, 0x45, 0x52, 0x45, 0x43];
+                self.on_read(&buffer_in);
+                let buffer_in: Vec<u8> = vec! [0x84, 0x81, 0x80, 0x00, 0xC0, 0x00, 0x02, 0x03, 0x4B, 0x49, 0x00, 0x54, 0x48, 0x4F,
+                             0x4D, 0x41, 0x53, 0x20, 0x45, 0x4E, 0x48, 0x43, 0x4F, 0x20, 0x2F, 0x20, 0x53, 0x54,
+                             0x45, 0x50, 0x48, 0x41, 0x4E, 0x45, 0x20, 0x4B, 0x45, 0x52, 0x45, 0x43];
+                self.on_read(&buffer_in);
+                let buffer_in: Vec<u8> = vec! [0x84, 0x81, 0x80, 0x00, 0xC0, 0x00, 0x00, 0x1E, 0x01, 0x00, 0x03, 0x80, 0x23, 0xF2,
+                             0x00, 0x00, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x0A, 0x00, 0x00, 0x00, 0x00, 0x00,
+                             0x12, 0x00, 0x05, 0x01, 0x00, 0x09, 0x04, 0x0D, 0x1E, 0x00, 0x00, 0x00];
+                self.on_read(&buffer_in);
+
+            }
+        });
+
+
+    }
+// *** COMMON FUNCTIONS ***
+    fn setup_theme(&self, ctx: &egui::Context) {
+        // Dark / Light Mode
+        if self.dark_mode {
+            ctx.set_visuals(egui::Visuals::dark());
+        } else {
+            ctx.set_visuals(egui::Visuals::light());
+        }
+    }
+// *** FM RADIO FUNCTIONS ***
+    fn seek_down(&mut self) {
+        self.message = "Seek Down clicked".to_owned();
+    }
+    fn seek_up(&mut self) {
+        self.message = "Seek Up clicked".to_owned();
+    }
+    fn tune_down(&mut self) {
+        self.message = "Tune Down clicked".to_owned();
+    }
+    fn tune_up(&mut self) {
+        self.message = "Tune Up clicked".to_owned();
+    }
+    fn on_mono_changed(&mut self) {
+        self.message = if self.mono {
+            "Stereo".to_owned()
+        } else {
+            "Mono".to_owned()
+        };
+    }
+    fn on_mute_changed(&mut self) {
+        self.message = if self.mute {
+            "Mute".to_owned()
+        } else {
+            "Sound".to_owned()
+        };
+    }
+    fn date(&self, mjd: i32) -> String {
+        let week = vec!["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+            let k: i32;
+            let y_prime = ((mjd as f32 - 15078.2) / 365.25) as i32;
+            let val1 = (y_prime as f32 * 365.25) as i32;
+            let m_prime  = ((mjd as f32 - 14956.1 - val1 as f32) / 30.6001) as i32;
+            let val2 = (y_prime as f32 * 365.25) as i32;
+            let val3 = (m_prime as f32 * 30.6001) as i32;
+            let day = (mjd as f32 - 14956.0 - val2 as f32 - val3 as f32) as i32;
+            if m_prime == 14 || m_prime == 15 {
+                k = 1;
+            } else {
+                k = 0;
+            }
+            let year = y_prime + k + 1900;
+            let month = m_prime - 1  - (k * 12);
+            let val4 = ((mjd as f32 + 2.0) / 7.0) as i32;
+            let dw = (mjd + 2 - val4 * 7)as usize;
+
+            let day_str = week[dw];
+            let date_str = format!("{} {}/{}/{}", day_str, (day as u32).to_string(), (month as u32).to_string(), (year as u32).to_string());
+            return date_str;
+    }
+    // *** DAB RADIO FUNCTIONS ***
+    fn open_dab(&mut self) {
+        // self.buffer_out[1] = 0x01;
+        // self.buffer_out[2] = 0x02;
+        // self.buffer_out[5] = 0x09;
+        // self.buffer_out[6] = 0xF2;
+        // self.hid_to_send(&self.buffer_out);
+        // self.read_device(); // loop
+    }
+
+    fn scan(&mut self) {
+        self.message_dab = "Scan clicked".to_owned();
+        self.scan_loading = true;
+    }
+    fn on_mono_dab_changed(&mut self) {
+        self.message_dab = if self.mono_dab {
+            "Stereo".to_owned()
+        } else {
+            "Mono".to_owned()
+        };
+    }
+    fn on_mute_dab_changed(&mut self) {
+        self.message_dab = if self.mute_dab {
+            "Mute".to_owned()
+        } else {
+            "Sound".to_owned()
+        };
+    }
+    fn on_title_artist_changed(&mut self) {
+        self.message_dab = if self.title_artist {
+            "Title".to_owned()
+        } else {
+            "Artist".to_owned()
+        };
+    }
+
+    fn on_read(&mut self, buffer: &[u8]) {
+        let function_to_run = u32::from(buffer[0]);
+        match function_to_run {
+            0x00 => {self.part_info(&buffer);},
+            0x09 => {self.system_state(&buffer);},
+            0x12 => {self.firmware_revision(&buffer);},
+            0x80 => {self.digital_service_list(&buffer);},
+            0x84 => {self.get_digital_service_data(&buffer);},
+            0xB2 => {self.dab_digigrad_status(&buffer);},
+            0xB4 => {self.ensemble_info(&buffer);},
+            0xBC => {self.dab_get_time(&buffer);},
+            0xBD => {self.dab_get_audio_info(&buffer);},
+            0xC0 => {self.dab_get_service_info(&buffer);},
+            0xF0 => {self.tuning_for_new_ensemble(&buffer);},
+            0xFF => {self.service_list_not_available(&buffer);},
+            _ => (),
+        }
+    }
+
+    fn part_info(&mut self, buffer: &[u8]) {
+        let skyworks_part_number = u32::from(buffer[13]) * 256 + u32::from(buffer[12]);
+        let microship_part_number = self.decode(&buffer[27..=38]);
+        self.status2 = format!("{skyworks_part_number} / Si{microship_part_number}")
+    }
+    
+    fn system_state(&mut self, buffer: &[u8]) {
+        let product_name = self.decode(&buffer[10..=39]);
+        self.status1 = String::from("{product_name} connected");
+
+        let image_system = u32::from(buffer[8]);
+        match image_system {
+            0 => {self.status3 = String::from("Bootloader is active");},
+            1 => {self.status3 = String::from("FMHD is active");},
+            2 => {
+                self.status3 = String::from("DAB is active");
+                // let mut buffer_out: Vec<u8> = vec![0, 64];
+                // self.buffer_out[1] = 0x13;    // Modify this property here to enable another PAD
+                // self.buffer_out[4] = 0xB4;    // Property 0xB400. DAB_XPAD_ENABLE ( See AN649 )
+                // self.buffer_out[5] = 0x05;    // 0x0005 : DLS and MOT SLS are enabled by default
+                // self.hid_to_send(&buffer_out);
+            },
+            3 => {self.status3 = String::from("TDMB or data only DAB image is active");},
+            4 => {self.status3 = String::from("FMHD is active");},
+            5 => {self.status3 = String::from("AMHD is active");},
+            6 => {self.status3 = String::from("AMHD Demod is active");},
+            7 => {self.status3 = String::from("FMHD is active");},
+            8 => {self.status3 = String::from("--");},
+            9 => {self.status3 = String::from("DAB Demo is active");},
+            _ => (),
+        }
+    }
+
+    fn firmware_revision(&mut self, buffer: &[u8]) {
+        let si_first_rev = u32::from(buffer[8]);
+        let si_second_rev = u32::from(buffer[9]);
+        let si_third_rev = u32::from(buffer[10]);
+        let pic_first_rev = u32::from(buffer[16]);
+        let pic_second_rev = u32::from(buffer[17]);
+        let pic_third_rev = u32::from(buffer[18]);
+        let firmware = format!("PIC Firmware revision : {pic_first_rev}.{pic_second_rev}.{pic_third_rev} - Si Firmware revision : {si_first_rev}.{si_second_rev}.{si_third_rev}");
+        self.status4 = String::from(firmware);
+    }
+
+    fn digital_service_list(&mut self, buffer: &[u8]) {
+        self.service_id = format!("0x{:02X}{:02X}{:02X}{:02X}",buffer[15], buffer[14], buffer[13], buffer[12]);
+        self.service_name = buffer[20..35].iter().map(|&b| b as char).collect();
+        self.component_id = format!("0x{:02X}{:02X}{:02X}{:02X}",buffer[39], buffer[38], buffer[37], buffer[36]);
+        if self.scan_command {
+            self.nb_service_dab += 1;
+            self.total_services += 1;
+
+        }
+    }
+
+
+
+    fn dab_digigrad_status(&mut self, buffer: &[u8]) {
+        self.tune_frequency = (u32::from(buffer[19]) * 0x1000000 + u32::from(buffer[18]) * 0x10000 + u32::from(buffer[17]) * 0x100 + u32::from(buffer[16])).to_string();
+        self.tune_index = (u32::from(buffer[20])).to_string();
+        if u32::from(buffer[27]) != self.jack_status {
+            self.jack_status = u32::from(buffer[27]);
+            match self.jack_status {
+                0x00 => {
+                    self.output_dab = String::from("Analog Output");
+                }
+                0x02 => {
+                    self.output_dab = String::from("Optical Output");
+                }
+                0x03 => {
+                    self.output_dab = String::from("");
+                }
+                _ => ()
+            }
+        }
+        let buf = u32::from(buffer[10]);
+        if buf < 128 {
+            self.rssi_dab = buf & 0x3F as u32;
+        } else {
+            self.rssi_dab = buf - 256;
+        }
+        self.valid_dab = u32::from(buffer[9]) & 0x01;
+        self.snr_dab = u32::from(buffer[11]);
+        self.cnr_dab = u32::from(buffer[13]);
+        self.fic_quality_dab = u32::from(buffer[12]);
+        self.nb_service_dab = 0;
+
+        let command = u32::from(self.buffer_out[1]);
+        if command == 0x40 {
+            // self.scan_progress = f32::from(self.tune_index);
+            self.scan_progress = self.tune_index.trim().parse::<f32>().unwrap_or(0.0);
+            self.scanning = format!("Scanning: {} Mhz", self.tune_frequency);
+            if self.tune_index.trim().parse::<u32>().unwrap_or(0) == 39 {
+                self.scanning = format!("Scanning complete");
+                if self.total_services != 0 {
+                    self.message_dab = String::from("Select a Service from the list");
+                    self.nb_service_dab = self.total_services;
+
+                } else {
+                    self.message_dab = String::from("No available service");
+                }
+            }
+
+        }
+
+    }
+
+    // Ajoute une lignes au tableau des services lors des scans
+    fn add_row_scan(&mut self, info: Service) {
+        if self.rows_scan.len() < NB_ROW {
+            self.rows_scan.push(info);
+        }
+    }
+
+    fn ensemble_info(&mut self, buffer: &[u8]) {
+        self.eid = format!("0x{:02X}{:02X}",buffer[8] , buffer[8]);
+        self.component_label = buffer[10..25].iter().map(|&b| b as char).collect();
+    }
+
+    fn tuning_for_new_ensemble(&mut self, buffer: &[u8]) {
+
+    }
+
+    fn service_list_not_available(&mut self, buffer: &[u8]) {
+
+    }
+
+
+
+    // Audio Information
+    fn dab_get_audio_info(&mut self, buffer: &[u8]) {
+        if buffer.len() < 12 {
+            self.audio_info = String::from("Buffer trop court");
+            return;
+        }
+        let bit_rate = u32::from(buffer[9]) * 256 + u32::from(buffer[8]);
+        let sample_rate = (f32::from(buffer[11]) * 256.0 + f32::from(buffer[10])) / 1000.0;
+        self.audio_info = format!("Bit Rate: {bit_rate} kbps - Sample Rate: {sample_rate} kHz");
+    }
+
+    // Date and Time
+    fn dab_get_time(&mut self, buffer: &[u8]) {
+        if buffer.len() < 15 {
+            self.audio_info = String::from("Buffer trop court");
+            return;
+        }
+        let year:u32 = u32::from(buffer[9]) * 256 + u32::from(buffer[8]);
+        let month:u32 = u32::from(buffer[10]);
+        let day:u32 = u32::from(buffer[11]);
+        let hour:u32 = u32::from(buffer[12]);
+        let minute:u32 = u32::from(buffer[13]);
+        let second:u32 = u32::from(buffer[14]);
+        self.date_time = format!("Date: {year}/{month}/{day} Time: {hour}:{minute}:{second}");
+    }
+
+    // Service Information
+    fn dab_get_service_info(&mut self, buffer: &[u8]) {
+        if buffer.len() < 28 {
+            self.audio_info = String::from("Buffer trop court");
+            return;
+        }
+        let current: Vec<u8> = buffer[12..=27].to_vec();
+        self.current_service = self.decode(&current);
+    }
+
+    fn decode(&mut self, data: &[u8]) -> String {
+        data.iter().map(|&b| DLS_ASCII[b as usize] as char).collect()
+    }
+
+    fn dab_check_service_list(&mut self) {
+        let buffer_in: Vec<u8> = vec! [0xFF, 0x81, 0x80, 0x00, 0xC0, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x54, 0x53,
+                         0x46, 0x20, 0x4A, 0x41, 0x5A, 0x5A, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20,
+                         0x00, 0xFF, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
+        // Message "DAB ERROR" "Service List is not available !!!" "Check your antenna or start a new scan."
+        if buffer_in[0] == 0xff {
+            self.service_list_not_available = true;
+
+        }
+    }
+    fn dab_loading_picture(&mut self) {
+
+    }
+
+    fn get_digital_service_data(&mut self, buffer: &[u8]) {
+        self.picture_name = String::from("");
+        self.packet_index =  u32::from(buffer[6]);
+        if self.packet_index == 0x00 {
+            self.pad_data_type = u32::from(buffer[11]);
+            match self.pad_data_type {
+                0x80 => {
+                    self.dls_type = u32::from(buffer[28]);
+                    self.dls_length = u32::from(buffer[22]) - 3;
+                    match self.dls_type {
+                        0x00 => {
+                            self.dynamic_label = String::from("");
+                            if self.dls_length > 9 {
+                                // self.dynamic_label = self.decode(&buffer[30..40]);
+                                self.dynamic_label = buffer[30..40].iter().map(|&b| b as char).collect();
+                                self.dls_length = self.dls_length - 10;
+                            } else {
+                                let length: usize = (self.dls_length as usize) + 30 ;
+                                // self.dynamic_label = self.decode(&buffer[30..length]);
+                                self.dynamic_label = buffer[30..length].iter().map(|&b| b as char).collect();
+                            }
+                        },
+                        0x80 => {
+                            self.dynamic_label = String::from("");
+                            if self.dls_length > 9 {
+                                //self.dynamic_label = self.decode(&buffer[30..40]);
+                                // self.dynamic_label = String::from("CCCCCCCCCCCC");
+                                self.dynamic_label = buffer[30..40].iter().map(|&b| b as char).collect();
+                                self.dls_length = self.dls_length - 10;
+                            } else {
+                                let length: usize = (self.dls_length as usize) + 30;
+                                // self.dynamic_label = self.decode(&buffer[30..length]);
+                                // self.dynamic_label = String::from("DDDDDDDDDDD");
+                                self.dynamic_label = buffer[30..length].iter().map(|&b| b as char).collect();
+                            }
+                        },
+                        0x12 => {
+                            let dynamic_length: usize;
+                            let title_len: usize;
+                            let artist_len: usize;
+                            let artist_index: usize;
+                            if (u32::from(buffer[33]) != 0x00 ) && (u32::from(buffer[35]) != 0x00) && (u32::from(buffer[36]) != 0x00) {
+                                dynamic_length = self.dynamic_label.len();
+                                title_len = usize::from(buffer[33]) + 1;
+                                artist_len = usize::from(buffer[36]) + 1;
+                                artist_index = usize::from(buffer[35]);
+                                let stop:usize =  artist_index + artist_len;
+                                let title = &self.dynamic_label[0..title_len];
+                                let artist = &self.dynamic_label[artist_index..stop];
+                                self.title = format!(" {title}");
+                                self.artist = format!(" {artist}");
+                                // self.title = format!("{dynamic_length} {title_len} {artist_len} {artist_index}")
+                            } else {
+                                let artist_title = &self.dynamic_label;
+                                self.title = format!(" ");
+                                self.artist = format!(" {artist_title}");
+                            }
+                        },
+                        0x92 => {
+                            let dynamic_length: usize;
+                            let title_len: usize;
+                            let artist_len: usize;
+                            let artist_index: usize;
+                            if (u32::from(buffer[33]) != 0x00 ) && (u32::from(buffer[35]) != 0x00) && (u32::from(buffer[36]) != 0x00) {
+                                dynamic_length = self.dynamic_label.len();
+                                title_len = usize::from(buffer[33]) + 1;
+                                artist_len = usize::from(buffer[36]) + 1;
+                                artist_index = usize::from(buffer[35]);
+                                let stop:usize =  artist_index + artist_len;
+                                let title = &self.dynamic_label[0..title_len];
+                                let artist = &self.dynamic_label[artist_index..stop];
+                                // let title = &self.dynamic_label[0..10];
+                                // let artist = &self.dynamic_label[0..10];
+                                self.title = format!(" {title}");
+                                self.artist = format!(" {artist}");
+                                // self.title = format!("{dynamic_length} {title_len} {artist_len} {artist_index}")
+                            } else {
+                                let artist_title = &self.dynamic_label;
+                                self.title = format!("  ");
+                                self.artist = format!(" {artist_title}");
+                            }
+                        },
+                        _ => (),
+                    }
+                },
+                0x7C => {
+                    self.mot_sls_type = u32::from(buffer[28]);
+                    self.sls_length = u32::from(buffer[35]) * 256 + u32::from(buffer[36]);
+                    match self.mot_sls_type {
+                        0x73 => {
+                            self.picture_name = String::from("");
+                        },
+                        0x74 => {
+                            // let result = String::from("");
+                            // let result: Vec<u8> = Vec::new();
+                            let mut result: Vec<u8> = Vec::with_capacity(1024);
+                            self.index_image = 0;
+                            if self.image_start {
+                                self.index_image = u32::from(buffer[31]) + 1;
+                                for it in 37..39 {
+                                    result.push(buffer[it]);
+                                }
+                                self.sls_length -= 3;
+                            }
+                        },
+                        _ => (),
+                    }
+                },
+                _ => (),
+            }
+        } else {
+            self.pay_load_length = u32::from(buffer[7]);
+            // self.pad_data_type = u32::from(buffer[11]);
+            match self.pad_data_type {
+                0x80 => {
+                    if self.pay_load_length > 1 {
+                        match self.dls_type {
+                            0x00 => {
+                                if self.dls_length > 32 {
+                                    let suffix: String = buffer[8..40].iter().map(|&b| b as char).collect();
+                                    self.dynamic_label.push_str(&suffix);
+                                    // self.dynamic_label = self.dynamic_label + buffer[8..40].iter().map(|&b| b as char).collect();
+                                    // self.dynamic_label = self.decode(&buffer[8..40]);
+                                    self.dls_length -= 32;
+                                } else {
+                                    let length: usize = (self.dls_length + 8) as usize;
+                                    let suffix: String = buffer[8..length].iter().map(|&b| b as char).collect();
+                                    
+                                    self.dynamic_label.push_str(&suffix);
+                                    // self.dynamic_label = self.dynamic_label + buffer[8..length].iter().map(|&b| b as char).collect();
+                                    // self.dynamic_label = self.decode(&buffer[8..length]);
+                                }
+                            },
+                            0x80 => {
+                                if self.dls_length > 32 {
+                                    let suffix: String = buffer[8..40].iter().map(|&b| b as char).collect();
+                                    self.dynamic_label.push_str(&suffix);
+                                    // self.dynamic_label = self.decode(&buffer[8..40]);
+                                    self.dls_length -= 32;
+                                } else {
+                                    let length: usize = (self.dls_length + 8) as usize;
+                                    let suffix: String = buffer[8..length].iter().map(|&b| b as char).collect();
+                                    
+                                    self.dynamic_label.push_str(&suffix);
+                                    // self.dynamic_label = self.dynamic_label + buffer[8..length].iter().map(|&b| b as char).collect();
+                                    // self.dynamic_label = self.decode(&buffer[8..length]);
+                                }
+                            }
+                            _ => (),
+                        }
+                    }
+                },
+                0x7C => {
+                    if self.pay_load_length > 2 {
+                        match self.mot_sls_type {
+                            0x73 => {
+                                // for it in 20..28 {
+                                    self.picture_name = String::from("picture.jpg");
+                                 // }
+                                if self.picture_name != "" {
+                                    self.dab_loading_picture();
+                                }
+                                self.image_start = true;
+                            },
+                            0x74 => {
+                                if self.image_start {
+                                    let mut result: Vec<u8> = Vec::with_capacity(1024);
+                                    if self.sls_length > 32 {
+                                        for it in 8..39 {
+                                            result.push(buffer[it]);
+                                            self.sls_length -= 32;
+                                        }
+                                    } else {
+                                        let length: usize = self.sls_length as usize + 8;
+                                        for it in 8..length {
+                                            result.push(buffer[it]);
+                                        }
+                                    }
+                                }
+                            },
+                             _ => (),
+                        }
+                    }
+                },
+                _ => (),
+            }
+        }
+    }
+
+    fn soft_labels_artist_title(&mut self) {
+        if let Some((left, right)) = self.dynamic_label.split_once(" - ") {
+            self.title = left.to_string();
+            self.artist = right.to_string();
+        }
+        }
+
+}
+
+impl Default for MyApp {
+    fn default() -> Self {
+        let presets = match load_items("stations.json") {
+            Ok(p) => p,
+            Err(e) => {
+                eprintln!("Impossible de charger presets.json : {e}");
+                Vec::new() // ou vec![] avec quelques presets par défaut
+            }
+        };
+        let services = match load_services("services.json") {
+            Ok(p) => p,
+            Err(e) => {
+                eprintln!("Impossible de charger services.json : {e}");
+                Vec::new() // ou vec![] avec quelques presets par défaut
+            }
+        };
+        Self { 
+            buffer_out: vec![0,64],
+            presets,
+            preset_name: String::new(),
+            // preset_name:  String::from(""),
+            // presets: vec![
+            //     Preset { id: 0, channel: 89.6, enable: true, name: "INTER".to_string() },
+            //     Preset { id: 1, channel: 95.4, enable: true, name: "LENGADOC".to_string() },
+            //     ],
+            services,
+            service_name: String::new(),
+            page: Page::FmRadio,
+            threshold: 17,
+            device: String::from("USB HID Device"),
+            status1: String::from("Tuner not connected"),
+            status2: String::from("PIC18LF25K50"),
+            status3: String::from("No active"),
+            status4: String::from("PIC Firmware revision: 1.03 / Si Firmware revision: 6.0.10"),
+            frequency: 89.6,
+            program_id: String::from("F201"),
+            program_type: String::from("00 No program type"),
+            program_service: String::from("France Inter"),
+            text_a:  String::from("Alain is the best"),
+            text_b:  String::from("and Mao is a funny cat."),
+            di: 0,
+            stereo: String::from("Mono"),
+            head: String::from("Not Artificial Head"),
+            compressed: String::from("Not Compressed"),
+            dynamic: String::from("Dynamic PTY"),
+            ta : String::from("TA"),
+            tp : String::from("TP"),
+            ms : String::from("MS"),
+            rssi: 0,
+            snr: 0,
+            multipath: 0,
+            stereo_blend: 0,
+            frequency_offset: 0,
+            soft_mute: 0,
+            high_cut: 0.0,
+            mono: false,
+            mute: false,
+            output: String::from("Analogic output"),
+            volume: 0,
+            emphasis:  String::from(""),
+            show_settings: false,
+            dark_mode: false,
+            selected_page:  String::from(""),
+            message: String::from("FM"),
+            // DAB
+            service_list_not_available: false,
+            service: String::from(""),
+            tune_frequency: String::from(""),
+            tune_index: String::from(""),
+            component_label: String::from(""),
+            eid: String::from(""),
+            service_id: String::from(""),
+            component_id: String::from(""),
+            chemin_image: String::from("C:/Users/alain/Documents/Rust/radio3/picture.jpg"),
+            index_image: 0,
+            picture_name: String::from("Name of this picture"),
+            current_service: String::from("DAB+"),
+            date_time: String::from("Date: 0000/00/00 Time: 00:00:00"),
+            title: String::from("TITLE"),
+            artist: String::from("ARTISTE"),
+            title_artist: true,
+            nb_service_dab: 0,
+            valid_dab: 0,
+            rssi_dab: 0,
+            snr_dab: 0,
+            cnr_dab: 0,
+            fic_quality_dab: 0,
+            jack_status: 0,
+            mono_dab: false,
+            mute_dab: false,
+            output_dab: String::from("Analogic output"),
+            message_dab: String::from("DAB+"),
+            bit_rate: 0,
+            sample_rate: 0.0,
+            audio_info: String::from("Bit Rate: 0 kbps - Sample Rate: 00.0 kHz"),
+            image_start: false,
+            dls_type: 0,
+            dls_length: 0,
+            dynamic_label: String::from("LEAN ON ME - THOMAS ENHCO / STEPHANE KERECKI"),
+            pad_data_type: 0,
+            pay_load_length:0,
+            mot_sls_type:0,
+            sls_length: 0,
+            packet_index: 0,
+            // submitted: true,
+            scan_loading: false,
+            // Scan
+            rows_scan: Vec::with_capacity(NB_ROW),
+            scan_command: false,
+            scanning: String::from("Scanning ... "),
+            scan_progress: 0.0,
+            total_services: 0,
+        }
+    }
+}
+
+impl eframe::App for MyApp {
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        // self.device = "USB HID Device";
+        self.setup_theme(ui.ctx());
+        let panel_frame = 
+            egui::Frame::side_top_panel(ui.style()).inner_margin(egui::Margin::symmetric(16, 12));
+
+        // TOP Panel
+        egui::Panel::top("top_panel")
+            .exact_size(50.0)
+            .frame(panel_frame)
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.heading("FM and DAB+ Radio");
+                    ui.separator();
+                    ui.label("Select your radio.");
+                });
+            });
+
+        // Bottom Panel
+        egui::Panel::bottom("bottom_panel")
+            .frame(panel_frame)
+            .show(ui, |ui| {
+                ui.vertical_centered(|ui| {
+                    ui.horizontal(|ui| {
+                        ui.label(&self.device);
+                        ui.add_space(20.0);
+                        ui.label(&self.status1);
+                        ui.add_space(20.0);
+                        ui.label(&self.status2);
+                        ui.add_space(20.0);
+                        ui.label(&self.status3);
+                        ui.add_space(20.0);
+                        ui.label(&self.status4);
+                    });
+                });
+            });
+
+        // Left Panel
+        egui::Panel::left("left_panel")
+            .resizable(false)
+            .show(ui, |ui| {
+                ui.add_space(10.0);
+                ui.heading("Navigation");
+                ui.separator();
+                ui.add_space(20.0);
+                ui.selectable_value(&mut self.page, Page::FmRadio, "FM Radio");
+                ui.selectable_value(&mut self.page, Page::DabRadio, "DAB+ Radio");
+                ui.add_space(100.0);
+                if ui.button("Settings").clicked() {
+                    self.show_settings = true;
+                }
+            });
+
+        // Main Content
+        // self.threshold = 17;
+        egui::CentralPanel::default().show(ui, |ui| match self.page {
+            Page::FmRadio => self.page1_ui(ui),
+            Page::DabRadio => self.page2_ui(ui),
+        });
+
+        // Settings Windows
+        if self.show_settings {
+            egui::Window::new("Settings")
+            .collapsible(false)
+            .open(&mut self.show_settings)
+            .show(ui, |ui| {
+                ui.add_space(10.0);
+                ui.checkbox(&mut self.dark_mode, "Dark mode");
+                ui.add_space(20.0);
+                ui.label(format!(
+                    "Dark Mode {}",
+                    if self.dark_mode {
+                        "Enabled"
+                    } else {
+                        "Disabled"
+                    }
+                ));
+            });
+        }
+
+        // Scan Windows
+        if self.scan_loading {
+            egui::Window::new("Scan")
+            .collapsible(false)
+            // .open(&mut self.scan_loading)
+            .show(ui, |ui| {
+                ui.add_space(FIELD_MARGIN);
+                ui.horizontal(|ui| {
+                    let scan_progress_str = self.scan_progress.to_string();
+                    ui.add(egui::ProgressBar::new(self.scan_progress as f32 / 100.0).show_percentage()
+                    .desired_width(200.0)
+                    .text(format!(": {scan_progress_str} %"))
+                    );
+                    let mut scanning_ref: &str = &self.scanning;
+                    ui.add(
+                        egui::TextEdit::singleline(&mut scanning_ref)
+                        .desired_width(100.0),
+                    );
+                    ui.label("Total number of services: ");
+                    let mut total_services_ref: &str = &self.total_services.to_string();
+                    ui.add(
+                        egui::TextEdit::singleline(&mut total_services_ref)
+                        .desired_width(100.0),
+                    );
+                });
+
+                // tab Tune Index, Frequency, Rssi, Valid, Nb Services
+                // ui.add(egui_extras::TableBuilder::new()
+                TableBuilder::new(ui)
+                    .striped(true)
+                    .resizable(true)
+                    .cell_layout(egui::Layout::left_to_right(egui::Align::Center))
+                    .column(Column::auto().at_least(80.0))   // tune_index
+                    .column(Column::auto().at_least(100.0))  // frequency
+                    .column(Column::auto().at_least(80.0))   // rssi
+                    .column(Column::auto().at_least(60.0))   // valid
+                    .column(Column::remainder())
+                    .header(24.0, |mut header| {
+                        header.col(|ui| { ui.strong("Tune Index"); });
+                        header.col(|ui| { ui.strong("Freq. (MHz)"); });
+                        header.col(|ui| { ui.strong("RSSI"); });
+                        header.col(|ui| { ui.strong("Valid"); });
+                        header.col(|ui| { ui.strong("Nb Services"); });
+                    })
+                    .body(|body| {
+                        body.rows(20.0, self.rows_scan.len(), |mut row| {
+                            let r = &self.rows_scan[row.index()];
+                            row.col(|ui| { ui.label(""); });
+                            row.col(|ui| { ui.label(""); });
+                            row.col(|ui| { ui.label(""); });
+                            row.col(|ui| { ui.label(""); });
+                            row.col(|ui| { ui.label(""); });
+                        });
+                    });
+                
+
+                if ui.button("Close scan").clicked() {
+                    self.scan_loading = false;
+                    // ui.label("Scan closed");
+
+                }
+            });
+        }
+
+        if self.service_list_not_available {
+            egui::Window::new("DAB+ ERROR")
+            .collapsible(false)
+            .show(ui.ctx(), |ui| {
+                ui.label("Service List is not available !!!");
+                ui.label("Check your antenna or start a new scan.");
+
+                if ui.button("Close").clicked() {
+                    self.service_list_not_available = false;
+            }
+        });
+}
+    }
+}
+
+fn main() -> Result<(), eframe::Error> {
+
+    // Icône embarquée dans l'exécutable (PNG, idéalement 256x256)
+    let icon = eframe::icon_data::from_png_bytes(include_bytes!("assets/radio.png"))
+        .expect("Icône PNG invalide");
+
+    // let native_options= eframe::NativeOptions::default();
+
+    let options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_title("My Radio FM and DAB+")      // titre de la fenêtre
+            .with_icon(icon)                // icône de la fenêtre
+            .with_app_id("mon-application") // utile sous Linux/Wayland
+            .with_inner_size([900.0, 900.0]),
+        ..Default::default()
+    };
+
+    eframe::run_native(
+    "My Radio FM and DAB+",
+    options,
+    Box::new(|cc| {
+        egui_extras::install_image_loaders(&cc.egui_ctx);
+        Ok(Box::new(MyApp::default()))
+    }),
+)
+}
+
