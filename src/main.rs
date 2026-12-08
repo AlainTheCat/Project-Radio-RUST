@@ -5,11 +5,13 @@ use serde::Deserialize;
 use std::error::Error;
 use std::fs;
 use hidapi::HidApi;
+use std::fs::File;
+use std::io::{BufReader, Read};
 
 const VID: u16 = 0x1234; 
 const PID: u16 = 0x4684; 
 
-const REPORT_SIZE: usize = 64; // Taille du rapport selon votre descripteur HID
+const REPORT_SIZE: usize = 40; // Taille du rapport selon votre descripteur HID
 const NB_ROW: usize = 40; // Taille du tableau dans la fenêtre Scan
 
 const FIELD_MARGIN: f32 = 10.0;
@@ -28,6 +30,54 @@ const DLS_ASCII: [u8; 256] = [
             211, 210, 218, 217, 32, 32, 154, 142, 208, 32, 194, 196, 202, 203, 206, 207, 212, 214, 219, 220,
             32, 32, 32, 158, 32, 32, 32, 197, 198, 140, 32, 253, 213, 216, 254, 32, 32, 32, 32, 32, 32, 32,
             227, 229, 230, 156, 32, 253, 245, 248, 32, 32, 32, 32, 32, 32, 32, 32];
+
+const PTY: [&str; 33] = [
+    "00 No program type",
+    "01 News()",
+    "02 Current(affairs)",
+    "03 Information()",
+    "04 Sport()",
+    "05 Education()",
+    "06 Drama()",
+    "07 Culture()",
+    "08 Science()",
+    "09 Varied()",
+    "10 Pop(music)",
+    "11 Rock(music)",
+    "12 Easy(listening)",
+    "13 Light(classical)",
+    "14 Serious(classical)",
+    "15 Other(music)",
+    "16 Weather()",
+    "17 Finance()",
+    "18 Children()",
+    "19 Social(affairs)",
+    "20 Religion()",
+    "21 Phone-in",
+    "22 Travel()",
+    "23 Leisure()",
+    "24 Jazz(music)",
+    "25 Country(music)",
+    "26 National(music)",
+    "27 Oldies(music)",
+    "28 Folk(music)",
+    "29 Documentary()",
+    "30 Alarm(Test)",
+    "31 Alarm()",
+    "Error"
+];
+
+const DI: [&str; 8] = [
+    "Mono",
+    "Stereo",
+    "Not Artificial Head",
+    "Artificial Head",
+    "Not Compressed",
+    "Compressed",
+    "Static PTY",
+    "Dynamic PTY",
+ ];
+
 
 #[derive(PartialEq, Clone, Copy)]
 enum Page {
@@ -94,7 +144,7 @@ struct MyApp {
     high_cut: f32,
     program_id: String,
     program_type: String,
-    di: u32,
+    di: String,
     stereo: String,
     head: String,
     compressed: String,
@@ -162,12 +212,17 @@ struct MyApp {
     dark_mode: bool,
     selected_page: String,
     
-    // Scan
+    // Scan Window
     rows_scan: Vec<Service>,
     scan_command: bool,
     scanning: String,
     scan_progress: f32,
     total_services: u32,
+
+    // Ensemble Window
+    ensemble: bool,
+    ensemble_progress: f32,
+
 }
 
 impl MyApp {
@@ -547,11 +602,6 @@ impl MyApp {
             )
         });
         ui.add_space(FIELD_MARGIN);
-        // Status
-        self.rssi_dab = 51;
-        self.snr_dab = 35;
-        self.cnr_dab = 24;
-        self.fic_quality_dab = 24;
         let rssi_dab_str = self.rssi_dab.to_string();
         let snr_dab_str = self.snr_dab.to_string();
         let cnr_dab_str = self.cnr_dab.to_string();
@@ -568,7 +618,10 @@ impl MyApp {
                 self.scan();
             }
             if ui.button("Test List not available").clicked() {
-                self.dab_check_service_list();
+                let buffer_in: Vec<u8> = vec! [0xFF, 0x81, 0x80, 0x00, 0xC0, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x54, 0x53,
+                         0x46, 0x20, 0x4A, 0x41, 0x5A, 0x5A, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20,
+                         0x00, 0xFF, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
+                self.on_read(&buffer_in);
             }
             if ui.button("Test Service Info").clicked() {
                 let buffer_in: Vec<u8> = vec! [0xC0, 0x81, 0x80, 0x00, 0xC0, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x54, 0x53,
@@ -609,6 +662,86 @@ impl MyApp {
                 self.on_read(&buffer_in);
 
             }
+
+            if ui.button("Ensemble Show").clicked() {
+                self.tuning_for_new_ensemble();
+            }
+
+            if ui.button("Part Info").clicked() {
+                let buffer_in: Vec<u8> = vec![
+                    0x08, 0x80, 0x80, 0x00, 0xC0, 0x00, 0x00, 0x00, 0x00, 0x00, 
+                    0x00, 0x00, 0x4C, 0x12, 0x00, 0x00, 0x00, 0x00, 0x4C, 0x12, 
+                    0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x50, 0x49, 0x43, 
+                    0x31, 0x38, 0x4C, 0x46, 0x32, 0x35, 0x4B, 0x35, 0x30, 0x00];
+                self.on_read(&buffer_in);
+                let buffer_in: Vec<u8> = vec![
+                    0x09, 0x80, 0x80, 0x00, 0xC0, 0x00, 0x00, 0x00, 0x02, 0xFF, 
+                    0x44, 0x41, 0x42, 0x20, 0x53, 0x48, 0x49, 0x45, 0x4C, 0x44, 
+                    0x20, 0x4F, 0x6C, 0x65, 0x64, 0x20, 0x53, 0x48, 0x31, 0x31, 
+                    0x30, 0x36, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20];
+                self.on_read(&buffer_in);
+                let buffer_in: Vec<u8> = vec![
+                    0x12, 0x80, 0x80, 0x00, 0xC0, 0x00, 0x00, 0x00, 0x06, 0x00, 
+                    0x0A, 0x00, 0x85, 0x3D, 0x00, 0x00, 0x01, 0x01, 0x00, 0x00, 
+                    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 
+                    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
+                self.on_read(&buffer_in);
+                let buffer_in: Vec<u8> = vec![
+                    0xF0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 
+                    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 
+                    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 
+                    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
+                self.on_read(&buffer_in);
+                let buffer_in: Vec<u8> = vec![
+                    0xB2, 0x81, 0x80, 0x00, 0xC0, 0x00, 0x00, 0x00, 0x04, 0x05, 
+                    0x3C, 0x09, 0x64, 0x13, 0x00, 0x00, 0x70, 0x41, 0x03, 0x00, 
+                    0x17, 0xFF, 0x1F, 0x00, 0x42, 0x00, 0x0A, 0x00, 0x00, 0x00, 
+                    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
+                self.on_read(&buffer_in);
+                let buffer_in: Vec<u8> = vec![
+                    0xBC, 0x81, 0x80, 0x00, 0xC0, 0x00, 0x00, 0x00, 0xEA, 0x07, 
+                    0x0C, 0x06, 0x14, 0x2F, 0x14, 0x00, 0x00, 0x00, 0x00, 0x00, 
+                    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 
+                    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
+                self.on_read(&buffer_in);
+                let buffer_in: Vec<u8> = vec![
+                    0xBD, 0x81, 0x80, 0x00, 0xC0, 0x00, 0x00, 0x00, 0x58, 0x00, 
+                    0x80, 0xBB, 0x26, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 
+                    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 
+                    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
+                self.on_read(&buffer_in);
+                let buffer_in: Vec<u8> = vec![
+                    0xC0, 0x81, 0x80, 0x00, 0xC0, 0x00, 0x00, 0x00, 0x00, 0x01, 
+                    0x00, 0x00, 0x46, 0x52, 0x41, 0x4E, 0x43, 0x45, 0x20, 0x49, 
+                    0x4E, 0x54, 0x45, 0x52, 0x20, 0x20, 0x20, 0x20, 0xF0, 0x01, 
+                    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
+                self.on_read(&buffer_in);
+                let buffer_in: Vec<u8> = vec![
+                    0xB2, 0x81, 0x80, 0x00, 0xC0, 0x00, 0x00, 0x00, 0x04, 0x05, 
+                    0x3C, 0x0A, 0x64, 0x13, 0x00, 0x00, 0x70, 0x41, 0x03, 0x00, 
+                    0x17, 0x00, 0x1F, 0x00, 0x42, 0x00, 0x0A, 0x00, 0x00, 0x00, 
+                    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
+                self.on_read(&buffer_in);
+                let buffer_in: Vec<u8> = vec![
+                    0xBC, 0x81, 0x80, 0x00, 0xC0, 0x00, 0x00, 0x00, 0xEA, 0x07, 
+                    0x0C, 0x06, 0x14, 0x2F, 0x16, 0x00, 0x00, 0x00, 0x00, 0x00, 
+                    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 
+                    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
+                self.on_read(&buffer_in);
+                let buffer_in: Vec<u8> = vec![
+                    0xBD, 0x81, 0x80, 0x00, 0xC0, 0x00, 0x00, 0x00, 0x58, 0x00, 
+                    0x80, 0xBB, 0x26, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 
+                    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 
+                    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
+                self.on_read(&buffer_in);
+            }
+            if ui.button("Test").clicked() {
+                // self.test();
+                if let Err(e) = self.test() {
+                    eprintln!("Erreur de lecture de capture.bin : {e}");
+                }
+            }
+
         });
 
 
@@ -622,7 +755,116 @@ impl MyApp {
             ctx.set_visuals(egui::Visuals::light());
         }
     }
+
+    fn test(&mut self) -> std::io::Result<()> {
+        let file = File::open("capture2.bin")?;
+        let mut reader = BufReader::new(file);
+
+        let mut buf = [0u8; REPORT_SIZE];
+        let mut count: u64 = 0;
+
+        loop {
+            match reader.read_exact(&mut buf) {
+                Ok(()) => {
+                    count += 1;
+                    // Traitement d'un rapport : ici, simple affichage des 16 premiers octets
+                    // if count <= 16 {
+                    //     println!("#{count} : {:02X?}", &buf[..40]);
+                    // }
+                    if count <= 1000 {
+                    let hex_bytes: Vec<String> = buf[..40]
+                        .iter()
+                        .map(|b| format!("0x{:02X}", b))
+                        .collect();
+                    println!("#{count} : [{}]", hex_bytes.join(", "));
+                    self.on_read(&buf);
+    }
+                }
+                // Fin de fichier : soit propre, soit dernier bloc incomplet
+                Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => break,
+                Err(e) => return Err(e),
+            }
+        }
+
+        println!("{count} rapports lus");
+        Ok(())
+    }
+
 // *** FM RADIO FUNCTIONS ***
+    fn fm_rsq_status(&mut self, buffer: &[u8]) {
+        let read_channel = u32::from(buffer[11]) * 256 + u32::from(buffer[10]);
+
+    }
+
+    fn fm_acf_status(&mut self, buffer: &[u8]) {
+        let softMuteattenuation = u32::from(buffer[10]);
+    }
+
+    fn fm_rds_status(&mut self, buffer: &[u8]) {
+        let rdsa_l = u32::from(buffer[16]);
+        let rdsa_h = u32::from(buffer[17]);
+        let rdsb_l = u32::from(buffer[18]);
+        let rdsb_h = u32::from(buffer[19]);
+        let rdsc_l = u32::from(buffer[20]);
+        let rdsc_h = u32::from(buffer[21]);
+        let mut rdsd_l = u32::from(buffer[22]);
+        let mut rdsd_h = u32::from(buffer[23]);
+
+        self.program_id = format!("{:02X}{:02X}", rdsa_h, rdsa_l);
+        let mut pty = ((rdsb_h & 0x03) << 8) + ((rdsb_l &0xE0) >> 32);
+        if pty > 32 {
+            pty = 32;
+        }
+        self.program_type = String::from(PTY[pty as usize]);
+        let mut group_type = rdsb_h & 0xF0;
+        if group_type == 0x00 {
+            let di_segment = rdsb_l & 0x03;
+            let di = rdsb_l & 0x07;
+            let ta = rdsb_l & 0x10;
+            let tp = rdsb_h & 0x04;
+            let ms = rdsb_l & 0x08;
+            self.di = format!("{:02X}", di);
+            if ta == 0x10 {
+                self.ta = String::from("GREEN");
+            } else {
+                self.ta = String::from("RED");
+            }
+            if tp == 0x04 {
+                self.tp = String::from("GREEN");
+            } else {
+                self.tp = String::from("RED");
+            }
+            if ms == 0x08 {
+                self.ms = String::from("GREEN");
+            } else {
+                self.ms = String::from("RED");
+            }
+
+            match di {
+                0x00 => {self.stereo = String::from(DI[0]);},
+                0x01 => {self.head = String::from(DI[2]);},
+                0x02 => {self.compressed = String::from(DI[4]);},
+                0x03 => {self.dynamic = String::from(DI[6]);},
+                0x04 => {self.stereo = String::from(DI[1]);},
+                0x05 => {self.head = String::from(DI[3]);},
+                0x06 => {self.compressed = String::from(DI[5]);},
+                0x07 => {self.dynamic = String::from(DI[7]);},
+                _ => (),
+            }
+
+            if (rdsd_h < 0x20) | (rdsd_h > 0x7E) {
+                rdsd_h = 0x20;
+            }
+            if (rdsd_l < 0x20) | (rdsd_l > 0x7E) {
+                rdsd_l = 0x20;
+            }
+
+
+
+        }
+
+    }
+
     fn seek_down(&mut self) {
         self.message = "Seek Down clicked".to_owned();
     }
@@ -711,9 +953,12 @@ impl MyApp {
     fn on_read(&mut self, buffer: &[u8]) {
         let function_to_run = u32::from(buffer[0]);
         match function_to_run {
-            0x00 => {self.part_info(&buffer);},
+            0x08 => {self.part_info(&buffer);},
             0x09 => {self.system_state(&buffer);},
             0x12 => {self.firmware_revision(&buffer);},
+            0x32 => {self.fm_rsq_status(&buffer);},
+            0x09 => {self.fm_acf_status(&buffer);},
+            0x12 => {self.fm_rds_status(&buffer);},
             0x80 => {self.digital_service_list(&buffer);},
             0x84 => {self.get_digital_service_data(&buffer);},
             0xB2 => {self.dab_digigrad_status(&buffer);},
@@ -721,8 +966,8 @@ impl MyApp {
             0xBC => {self.dab_get_time(&buffer);},
             0xBD => {self.dab_get_audio_info(&buffer);},
             0xC0 => {self.dab_get_service_info(&buffer);},
-            0xF0 => {self.tuning_for_new_ensemble(&buffer);},
-            0xFF => {self.service_list_not_available(&buffer);},
+            0xF0 => {self.tuning_for_new_ensemble();},
+            0xFF => {self.service_list_not_available();},
             _ => (),
         }
     }
@@ -730,17 +975,19 @@ impl MyApp {
     fn part_info(&mut self, buffer: &[u8]) {
         let skyworks_part_number = u32::from(buffer[13]) * 256 + u32::from(buffer[12]);
         let microship_part_number = self.decode(&buffer[27..=38]);
-        self.status2 = format!("{skyworks_part_number} / Si{microship_part_number}")
+        self.status2 = format!("{skyworks_part_number} / Si{microship_part_number}");
     }
     
     fn system_state(&mut self, buffer: &[u8]) {
         let product_name = self.decode(&buffer[10..=39]);
-        self.status1 = String::from("{product_name} connected");
+        self.status1 = format!("{product_name} connected");
 
         let image_system = u32::from(buffer[8]);
         match image_system {
             0 => {self.status3 = String::from("Bootloader is active");},
-            1 => {self.status3 = String::from("FMHD is active");},
+            1 => {
+                self.status3 = String::from("FMHD is active");
+            },
             2 => {
                 self.status3 = String::from("DAB is active");
                 // let mut buffer_out: Vec<u8> = vec![0, 64];
@@ -781,8 +1028,6 @@ impl MyApp {
 
         }
     }
-
-
 
     fn dab_digigrad_status(&mut self, buffer: &[u8]) {
         self.tune_frequency = (u32::from(buffer[19]) * 0x1000000 + u32::from(buffer[18]) * 0x10000 + u32::from(buffer[17]) * 0x100 + u32::from(buffer[16])).to_string();
@@ -846,11 +1091,20 @@ impl MyApp {
         self.component_label = buffer[10..25].iter().map(|&b| b as char).collect();
     }
 
-    fn tuning_for_new_ensemble(&mut self, buffer: &[u8]) {
+    fn tuning_for_new_ensemble(&mut self) {
+        self.rssi_dab = 0;
+        self.snr_dab = 0;
+        self.cnr_dab = 0;
+        self.fic_quality_dab = 0;
+        self.bit_rate = 0;
+        self.sample_rate = 0.0;
+        self.ensemble_progress = 0.0;
+        self.ensemble = true;
 
     }
 
-    fn service_list_not_available(&mut self, buffer: &[u8]) {
+    fn service_list_not_available(&mut self) {
+        self.service_list_not_available = true;
 
     }
 
@@ -879,7 +1133,7 @@ impl MyApp {
         let hour:u32 = u32::from(buffer[12]);
         let minute:u32 = u32::from(buffer[13]);
         let second:u32 = u32::from(buffer[14]);
-        self.date_time = format!("Date: {year}/{month}/{day} Time: {hour}:{minute}:{second}");
+        self.date_time = format!("Date: {day}/{month}/{year} Time: {hour}:{minute}:{second}");
     }
 
     // Service Information
@@ -1009,7 +1263,7 @@ impl MyApp {
                             self.index_image = 0;
                             if self.image_start {
                                 self.index_image = u32::from(buffer[31]) + 1;
-                                for it in 37..39 {
+                                for it in 37..40 {
                                     result.push(buffer[it]);
                                 }
                                 self.sls_length -= 3;
@@ -1067,8 +1321,9 @@ impl MyApp {
                         match self.mot_sls_type {
                             0x73 => {
                                 // for it in 20..28 {
-                                    self.picture_name = String::from("picture.jpg");
+                                    // self.picture_name = String::from("picture.jpg");
                                  // }
+                                self.picture_name = buffer[20..28].iter().map(|&b| b as char).collect();
                                 if self.picture_name != "" {
                                     self.dab_loading_picture();
                                 }
@@ -1148,7 +1403,7 @@ impl Default for MyApp {
             program_service: String::from("France Inter"),
             text_a:  String::from("Alain is the best"),
             text_b:  String::from("and Mao is a funny cat."),
-            di: 0,
+            di: String::from("DI"),
             stereo: String::from("Mono"),
             head: String::from("Not Artificial Head"),
             compressed: String::from("Not Compressed"),
@@ -1220,6 +1475,10 @@ impl Default for MyApp {
             scanning: String::from("Scanning ... "),
             scan_progress: 0.0,
             total_services: 0,
+
+            // Ensemble Window
+            ensemble: false,
+            ensemble_progress: 0.0,
         }
     }
 }
@@ -1378,9 +1637,29 @@ impl eframe::App for MyApp {
 
                 if ui.button("Close").clicked() {
                     self.service_list_not_available = false;
-            }
-        });
-}
+                }
+            });
+        }
+
+        if self.ensemble {
+            egui::Window::new("New ensemble")
+            .collapsible(false)
+            .show(ui.ctx(), |ui| {
+                ui.add_space(FIELD_MARGIN);
+                ui.horizontal(|ui| {
+                    ui.label("Tuning for a new ensemble");
+                    let ensemble_progress_str = self.ensemble_progress.to_string();
+                    ui.add(egui::ProgressBar::new(self.ensemble_progress as f32 / 100.0).show_percentage()
+                    .desired_width(200.0)
+                    .text(format!(": {ensemble_progress_str} %"))
+                    );
+
+                    if ui.button("Close").clicked() {
+                        self.ensemble = false;
+                    }
+                });
+            });
+        }
     }
 }
 
