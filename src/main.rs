@@ -1,5 +1,5 @@
 // use eframe::{egui::{self, accesskit::AriaCurrent::False}, wgpu::wgc::instance::CreateSurfaceError::FailedToCreateSurfaceForAnyBackend};
-use eframe::egui;
+use eframe::egui::{self, Color32, RichText};
 use egui_extras::{Column, TableBuilder};
 use serde::Deserialize;
 use std::error::Error;
@@ -130,6 +130,10 @@ struct MyApp {
     status4: String,
     buffer_out: Vec<u8>,
     // Central Panel Page FmRadio
+    ps1: String,
+    ps2: String,
+    ps3: String,
+    ps4: String,
     program_service: String,
     frequency: f32,
     rta: Vec<String>,
@@ -153,9 +157,9 @@ struct MyApp {
     head: String,
     compressed: String,
     dynamic: String,
-    ta: String,
-    tp: String,
-    ms: String,
+    ta: bool,
+    tp: bool,
+    ms: bool,
     threshold: u8,
     mono: bool,
     mute: bool,
@@ -282,7 +286,7 @@ impl MyApp {
                 );
                 ui.add(
                 egui::TextEdit::singleline(&mut time_ref)
-                .desired_width(200.0),
+                .desired_width(100.0),
                 );
                 ui.end_row();
             });
@@ -392,7 +396,7 @@ impl MyApp {
             let mut di_ref: &str = &self.di.to_string();
             ui.add(
                 egui::TextEdit::singleline(&mut di_ref)
-                .desired_width(20.0),
+                .desired_width(50.0),
             );
             let mut stereo_ref: &str = &self.stereo;
             ui.add(
@@ -419,32 +423,28 @@ impl MyApp {
         ui.add_space(FIELD_MARGIN);
         ui.horizontal(|ui| {
             ui.label("Flags: ");
-            let mut ta_ref: &str = &self.ta;
-            ui.add(
-                egui::TextEdit::singleline(&mut ta_ref)
-                .desired_width(50.0),
-            );
-            let mut tp_ref: &str = &self.tp;
-            ui.add(
-                egui::TextEdit::singleline(&mut tp_ref)
-                .desired_width(50.0),
-            );
-            let mut ms_ref: &str = &self.ms;
-            ui.add(
-                egui::TextEdit::singleline(&mut ms_ref)
-                .desired_width(50.0),
-            );
+            self.show_text(ui, String::from("TA"), self.ta);
+            self.show_text(ui, String::from("TP"), self.tp);
+            self.show_text(ui, String::from("MS"), self.ms);
+
+            // let mut ta_ref: &str = &self.ta;
+            // ui.add(
+            //     egui::TextEdit::singleline(&mut ta_ref)
+            //     .desired_width(80.0),
+            // );
+            // let mut tp_ref: &str = &self.tp;
+            // ui.add(
+            //     egui::TextEdit::singleline(&mut tp_ref)
+            //     .desired_width(80.0),
+            // );
+            // let mut ms_ref: &str = &self.ms;
+            // ui.add(
+            //     egui::TextEdit::singleline(&mut ms_ref)
+            //     .desired_width(80.0),
+            // );
         });
         ui.add_space(FIELD_MARGIN);
 
-        // Status
-        // self.rssi = 51;
-        // self.snr = 35;
-        // self.multipath = 1;
-        // self.stereo_blend = 100;
-        // self.frequency_offset = 52;
-        // self.soft_mute = 0;
-        // self.high_cut = 20.0;
         let rssi_str = self.rssi.to_string();
         let snr_str = self.snr.to_string();
         let multipath_str = self.multipath.to_string();
@@ -474,6 +474,21 @@ impl MyApp {
 
     }
 
+    fn show_text(&mut self, ui: &mut egui::Ui, text: String, condition: bool) {
+        let (text_color, background_color) = if condition {
+            (Color32::GREEN, Color32::from_rgb(222, 255, 200))
+        } else {
+            (Color32::RED, Color32::from_rgb(255, 200, 210))
+        };
+        let mut text_ref: &str = &text;
+        ui.add(
+                egui::TextEdit::singleline(&mut text_ref)
+                .desired_width(200.0)
+                .text_color(text_color)
+                .background_color(background_color)
+                );
+    }
+
     fn page2_ui(&mut self, ui: &mut egui::Ui) {
         self.open_dab();
         ui.vertical_centered(|ui| {
@@ -495,18 +510,6 @@ impl MyApp {
                 );
         });
 
-        // let date_dab: String = self.date(60136);
-        // let time_dab = "15:16";
-        // ui.horizontal(|ui|{
-        //     egui::Grid::new("Date and Time")
-        //     .num_columns(2)
-        //     .show(ui, |ui| {
-        //         ui.label("Date and Time: ");
-        //         ui.label(date_dab);
-        //         ui.label(time_dab);
-        //         ui.end_row();
-        //     });
-        // });
         ui.label("Date and Time: ");
         ui.horizontal(|ui| {
             let mut date_time_ref:&str = &self.date_time;
@@ -851,9 +854,9 @@ impl MyApp {
     fn fm_acf_status(&mut self, buffer: &[u8]) {
         self.soft_mute_attenuation = i32::from(buffer[10]);
         self.high_cut =  f32::from(buffer[11]);
-        println!("High Cut: {}", self.high_cut);
+        // println!("High Cut: {}", self.high_cut);
         self.stereo_blend = i32::from(buffer[12]);
-        println!("Stereo blend: {}", self.stereo_blend);
+        // println!("Stereo blend: {}", self.stereo_blend);
 
     }
 
@@ -883,19 +886,19 @@ impl MyApp {
             let ms = rdsb_l & 0x08;
             self.di = format!("{:02X}", di);
             if ta == 0x10 {
-                self.ta = String::from("GREEN");
+                self.ta = true;
             } else {
-                self.ta = String::from("RED");
+                self.ta = false;
             }
             if tp == 0x04 {
-                self.tp = String::from("GREEN");
+                self.tp = true;
             } else {
-                self.tp = String::from("RED");
+                self.tp = false;
             }
             if ms == 0x08 {
-                self.ms = String::from("GREEN");
+                self.ms = true;
             } else {
-                self.ms = String::from("RED");
+                self.ms = false;
             }
 
             match di {
@@ -917,36 +920,31 @@ impl MyApp {
                 rdsd_l = 0x20;
             }
 
-            let mut ps = String::new();
-
             match di_segment {
                 0x00 => {
-                    if rdsd_h.is_ascii() && rdsd_l.is_ascii() {
-                        ps.push(char::from(rdsd_h));
-                        ps.push(char::from(rdsd_l));
-                    }
+                    self.ps1 = String::from("");
+                    self.ps1.push(char::from(rdsd_h));
+                    self.ps1.push(char::from(rdsd_l));
                 },
                 0x01 => {
-                    if rdsd_h.is_ascii() && rdsd_l.is_ascii() {
-                        ps.push(char::from(rdsd_h));
-                        ps.push(char::from(rdsd_l));
-                    }
+                    self.ps2 = String::from("");
+                    self.ps2.push(char::from(rdsd_h));
+                    self.ps2.push(char::from(rdsd_l));
                 },
                 0x02 => {
-                    if rdsd_h.is_ascii() && rdsd_l.is_ascii() {
-                        ps.push(char::from(rdsd_h));
-                        ps.push(char::from(rdsd_l));
-                    }
+                    self.ps3 = String::from("");
+                    self.ps3.push(char::from(rdsd_h));
+                    self.ps3.push(char::from(rdsd_l));
                 },
                 0x03 => {
-                    if rdsd_h.is_ascii() && rdsd_l.is_ascii() {
-                        ps.push(char::from(rdsd_h));
-                        ps.push(char::from(rdsd_l));
-                    }
+                    self.ps4 = String::from("");
+                    self.ps4.push(char::from(rdsd_h));
+                    self.ps4.push(char::from(rdsd_l));
                 },
                 _ => ()
             }
-            self.program_service = format!("{}", ps);
+            self.program_service = format!("{}{}{}{}", self.ps1, self.ps2, self.ps3, self.ps4);
+            println!("Program service: {}", self.program_service)
 
         }
         if group_type == 0x20 {
@@ -1047,7 +1045,7 @@ impl MyApp {
         }
 
         if group_type == 0x40 {
-            let mut hour  = f32::from(rdsc_h & 0xF0) / 16.0 + f32::from(rdsc_l & 0x01) * 16.0;
+            let mut hour  = f32::from(rdsd_h & 0xF0) / 16.0 + f32::from(rdsc_l & 0x01) * 16.0;
             let mut minute  = f32::from(rdsd_l & 0xC0) / 64.0 + f32::from(rdsd_h & 0x0F) * 4.0;
             let local_time = f32::from(rdsd_l & 0x20);
             let local_time_offset = f32::from(rdsd_l & 0x1F) * 30.0;
@@ -1068,9 +1066,10 @@ impl MyApp {
             }
 
             self.time = format!("{:02}:{:02}", hour as u32, minute as u32);
+            println!("Time: {}", self.time);
 
             // let mjd: i32 = ((((i32::from)rdsd_h * 256) + (i32::from(rdsd_l & 0xFE)) / 2) + (i32::from(rdsd_l & 0x03) * 32768);
-            let mjd = (i32::from(rdsd_h) * 256 + i32::from(rdsd_l & 0xFE)) / 2  + i32::from(rdsd_l & 0x03) * 32768;
+            let mjd = (i32::from(rdsc_h) * 256 + i32::from(rdsc_l & 0xFE)) / 2  + i32::from(rdsb_l & 0x03) * 32768;
             self.date = self.date_fn(mjd);
 
         }
@@ -1123,7 +1122,7 @@ impl MyApp {
             let dw = (mjd + 2 - val4 * 7)as usize;
 
             let day_str = week[dw];
-            let date_str = format!("{} {}/{}/{}", day_str, (day as u32).to_string(), (month as u32).to_string(), (year as u32).to_string());
+            let date_str = format!("{} {:02}/{:02}/{:04}", day_str, (day as u32).to_string(), (month as u32).to_string(), (year as u32).to_string());
             return date_str;
     }
     // *** DAB RADIO FUNCTIONS ***
@@ -1612,6 +1611,10 @@ impl Default for MyApp {
             frequency: 0.0,
             program_id: String::from(""),
             program_type: String::from(""),
+            ps1: String::from("  "),
+            ps2: String::from("  "),
+            ps3: String::from("  "),
+            ps4: String::from("  "),
             program_service: String::from(""),
             date: String::from("00/00/0000"),
             time: String::from("00:00"),
@@ -1624,9 +1627,9 @@ impl Default for MyApp {
             head: String::from(""),
             compressed: String::from(""),
             dynamic: String::from(""),
-            ta : String::from(""),
-            tp : String::from(""),
-            ms : String::from(""),
+            ta : true,
+            tp : true,
+            ms : true,
             rssi: 0,
             snr: 0,
             multipath: 0,
