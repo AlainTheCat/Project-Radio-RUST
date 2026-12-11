@@ -132,16 +132,20 @@ struct MyApp {
     // Central Panel Page FmRadio
     program_service: String,
     frequency: f32,
+    rta: Vec<String>,
+    rtb: Vec<String>,
     text_a: String,
     text_b: String,
-    // mjd: u32,
-    rssi: u32,
-    snr: u32,
+    date: String,
+    time: String,
+    rssi: i32,
+    snr: i32,
     multipath: u32,
-    stereo_blend: u32,
-    frequency_offset: u32,
-    soft_mute: u32,
+    stereo_blend: i32,
+    frequency_offset: i32,
+    soft_mute: i32,
     high_cut: f32,
+    soft_mute_attenuation: i32,
     program_id: String,
     program_type: String,
     di: String,
@@ -238,8 +242,8 @@ impl MyApp {
         });
         ui.add_space(20.0);
 
-        let date: String = self.date(60136);
-        let time = "15:16";
+        // let date: String = self.date(60136);
+        // let time = "15:16";
         ui.add_space(FIELD_MARGIN);
         let mut message_ref: &str = &self.message;
         ui.horizontal(|ui|{
@@ -270,8 +274,16 @@ impl MyApp {
             .num_columns(2)
             .show(ui, |ui| {
                 ui.label("Date and Time: ");
-                ui.label(date);
-                ui.label(time);
+                let mut date_ref: &str =&self.date;
+                let mut time_ref: &str =&self.time;
+                ui.add(
+                egui::TextEdit::singleline(&mut date_ref)
+                .desired_width(200.0),
+                );
+                ui.add(
+                egui::TextEdit::singleline(&mut time_ref)
+                .desired_width(200.0),
+                );
                 ui.end_row();
             });
         });
@@ -426,27 +438,40 @@ impl MyApp {
         ui.add_space(FIELD_MARGIN);
 
         // Status
-        self.rssi = 51;
-        self.snr = 35;
-        self.multipath = 1;
-        self.stereo_blend = 100;
-        self.frequency_offset = 52;
-        self.soft_mute = 0;
-        self.high_cut = 20.0;
+        // self.rssi = 51;
+        // self.snr = 35;
+        // self.multipath = 1;
+        // self.stereo_blend = 100;
+        // self.frequency_offset = 52;
+        // self.soft_mute = 0;
+        // self.high_cut = 20.0;
         let rssi_str = self.rssi.to_string();
         let snr_str = self.snr.to_string();
         let multipath_str = self.multipath.to_string();
-        let stereo_blend_str = self.multipath.to_string();
+        let stereo_blend_str = (self.stereo_blend & 0x7F).to_string();
         let frequency_offset_str = self.frequency_offset.to_string();
-        let soft_mute_str = self.soft_mute.to_string();
-        let high_cut_str = self.high_cut.to_string();
-        ui.add(egui::ProgressBar::new(self.rssi as f32 / 100.0).show_percentage().text(format!("RSSI: {rssi_str} dbµV")));
-        ui.add(egui::ProgressBar::new(self.snr as f32 / 100.0).show_percentage().text(format!("SNR: {snr_str} db")));
-        ui.add(egui::ProgressBar::new(self.multipath as f32 / 100.0).show_percentage().text(format!("Multipath: {multipath_str}")));
-        ui.add(egui::ProgressBar::new(self.stereo_blend as f32 / 100.0).show_percentage().text(format!("Stereo Blend: {stereo_blend_str} %")));
-        ui.add(egui::ProgressBar::new(self.frequency_offset as f32 / 100.0).show_percentage().text(format!("Frequency Offset: {frequency_offset_str} BPPM")));
-        ui.add(egui::ProgressBar::new(self.soft_mute as f32 / 100.0).show_percentage().text(format!("Soft Mute: {soft_mute_str} db")));
-        ui.add(egui::ProgressBar::new(self.high_cut / 100.0).show_percentage().text(format!("High Cut: {high_cut_str} kHz")));
+        let soft_mute_str = (self.soft_mute_attenuation & 0x1F).to_string();
+        let high_cut_str = (self.high_cut / 10.0).to_string();
+        ui.add(egui::ProgressBar::new((self.rssi as f32) / 100.0).show_percentage().text(format!("RSSI: {rssi_str} dbµV")));
+        ui.add(egui::ProgressBar::new((self.snr as f32) / 100.0).show_percentage().text(format!("SNR: {snr_str} db")));
+        ui.add(egui::ProgressBar::new((self.multipath as f32) / 100.0).show_percentage().text(format!("Multipath: {multipath_str}")));
+        if (self.stereo_blend & 0x80) == 0x80 {
+            ui.add(egui::ProgressBar::new(((self.stereo_blend & 0x7F) as f32) / 100.0).show_percentage().text(format!("Stereo Blend: {stereo_blend_str} %")));
+        } else {
+            ui.add(egui::ProgressBar::new(0.0).show_percentage().text(format!("Mono")));
+        }
+        ui.add(egui::ProgressBar::new((self.frequency_offset as f32).abs() / 100.0).show_percentage().text(format!("Frequency Offset: {frequency_offset_str} BPPM")));
+        ui.add(egui::ProgressBar::new((self.soft_mute_attenuation & 0x1F) as f32  / 100.0).show_percentage().text(format!("Soft Mute: {soft_mute_str} db")));
+        ui.add(egui::ProgressBar::new(self.high_cut / 1000.0).show_percentage().text(format!("High Cut: {high_cut_str} kHz")));
+
+        ui.horizontal(|ui| {
+            if ui.button("Test FM Radio").clicked() {
+                 if let Err(e) = self.test("capture_fm.bin") {
+                    eprintln!("Erreur de lecture de capture_fm.bin : {e}");
+                }
+            }
+        });
+
     }
 
     fn page2_ui(&mut self, ui: &mut egui::Ui) {
@@ -737,7 +762,7 @@ impl MyApp {
             }
             if ui.button("Test").clicked() {
                 // self.test();
-                if let Err(e) = self.test() {
+                if let Err(e) = self.test("capture2.bin") {
                     eprintln!("Erreur de lecture de capture.bin : {e}");
                 }
             }
@@ -756,8 +781,9 @@ impl MyApp {
         }
     }
 
-    fn test(&mut self) -> std::io::Result<()> {
-        let file = File::open("capture2.bin")?;
+    fn test(&mut self, my_file: &str) -> std::io::Result<()> {
+        // let file = File::open("capture2.bin")?;
+        let file = File::open(my_file)?;
         let mut reader = BufReader::new(file);
 
         let mut buf = [0u8; REPORT_SIZE];
@@ -776,7 +802,7 @@ impl MyApp {
                         .iter()
                         .map(|b| format!("0x{:02X}", b))
                         .collect();
-                    println!("#{count} : [{}]", hex_bytes.join(", "));
+                    // println!("#{count} : [{}]", hex_bytes.join(", "));
                     self.on_read(&buf);
     }
                 }
@@ -792,31 +818,63 @@ impl MyApp {
 
 // *** FM RADIO FUNCTIONS ***
     fn fm_rsq_status(&mut self, buffer: &[u8]) {
-        let read_channel = u32::from(buffer[11]) * 256 + u32::from(buffer[10]);
+        let channel = (f32::from(buffer[11]) * 256.0 + f32::from(buffer[10])) / 100.0;
+        self.frequency = channel;
+
+        let offset = i32:: from(buffer[12]);
+        if offset < 128 {
+            self.frequency_offset = offset;
+        } else {
+            self.frequency_offset =  offset - 256;
+            // println!("Offset: {}", offset);
+        }
+
+        let rssi_b = i32::from(buffer[13]);
+        if  rssi_b < 128 {
+            self.rssi = rssi_b;
+        } else {
+            self.rssi = rssi_b - 256;
+        }
+
+        let snr_b = i32::from(buffer[14]);
+        if  snr_b < 128 {
+            self.snr = snr_b;
+        } else {
+            self.snr = snr_b - 256;
+        }
+
+        self.multipath = u32::from(buffer[15]);
+
 
     }
 
     fn fm_acf_status(&mut self, buffer: &[u8]) {
-        let softMuteattenuation = u32::from(buffer[10]);
+        self.soft_mute_attenuation = i32::from(buffer[10]);
+        self.high_cut =  f32::from(buffer[11]);
+        println!("High Cut: {}", self.high_cut);
+        self.stereo_blend = i32::from(buffer[12]);
+        println!("Stereo blend: {}", self.stereo_blend);
+
     }
 
     fn fm_rds_status(&mut self, buffer: &[u8]) {
-        let rdsa_l = u32::from(buffer[16]);
-        let rdsa_h = u32::from(buffer[17]);
-        let rdsb_l = u32::from(buffer[18]);
-        let rdsb_h = u32::from(buffer[19]);
-        let rdsc_l = u32::from(buffer[20]);
-        let rdsc_h = u32::from(buffer[21]);
-        let mut rdsd_l = u32::from(buffer[22]);
-        let mut rdsd_h = u32::from(buffer[23]);
+        let rdsa_l = u8::from(buffer[16]);
+        let rdsa_h = u8::from(buffer[17]);
+        let rdsb_l = u8::from(buffer[18]);
+        let rdsb_h = u8::from(buffer[19]);
+        let rdsc_l = u8::from(buffer[20]);
+        let rdsc_h = u8::from(buffer[21]);
+        let mut rdsd_l = u8::from(buffer[22]);
+        let mut rdsd_h = u8::from(buffer[23]);
 
         self.program_id = format!("{:02X}{:02X}", rdsa_h, rdsa_l);
-        let mut pty = ((rdsb_h & 0x03) << 8) + ((rdsb_l &0xE0) >> 32);
+        let mut pty = ((u64::from(rdsb_h) & 0x03)  << 8) + (u64::from((rdsb_l) & 0xE0) >> 32);
         if pty > 32 {
             pty = 32;
         }
         self.program_type = String::from(PTY[pty as usize]);
         let mut group_type = rdsb_h & 0xF0;
+
         if group_type == 0x00 {
             let di_segment = rdsb_l & 0x03;
             let di = rdsb_l & 0x07;
@@ -859,7 +917,161 @@ impl MyApp {
                 rdsd_l = 0x20;
             }
 
+            let mut ps = String::new();
 
+            match di_segment {
+                0x00 => {
+                    if rdsd_h.is_ascii() && rdsd_l.is_ascii() {
+                        ps.push(char::from(rdsd_h));
+                        ps.push(char::from(rdsd_l));
+                    }
+                },
+                0x01 => {
+                    if rdsd_h.is_ascii() && rdsd_l.is_ascii() {
+                        ps.push(char::from(rdsd_h));
+                        ps.push(char::from(rdsd_l));
+                    }
+                },
+                0x02 => {
+                    if rdsd_h.is_ascii() && rdsd_l.is_ascii() {
+                        ps.push(char::from(rdsd_h));
+                        ps.push(char::from(rdsd_l));
+                    }
+                },
+                0x03 => {
+                    if rdsd_h.is_ascii() && rdsd_l.is_ascii() {
+                        ps.push(char::from(rdsd_h));
+                        ps.push(char::from(rdsd_l));
+                    }
+                },
+                _ => ()
+            }
+            self.program_service = format!("{}", ps);
+
+        }
+        if group_type == 0x20 {
+            let text_segment = rdsb_l & 0x0F;
+            let text_ab_flag = rdsb_l & 0x10;
+            let mut rtxx = String::from("");
+            if rdsc_h.is_ascii() && rdsc_l.is_ascii() && rdsd_h.is_ascii() && rdsd_l.is_ascii() {
+                rtxx.push(char::from(rdsc_h));
+                rtxx.push(char::from(rdsc_l));
+                rtxx.push(char::from(rdsd_h));
+                rtxx.push(char::from(rdsd_l));
+            }
+            match text_ab_flag {
+                0x00 => {
+                    match text_segment {
+                        0 => {self.rta[0] = rtxx;},
+                        1 => {self.rta[1] = rtxx;},
+                        2 => {self.rta[2] = rtxx;}
+                        3 => {self.rta[3] = rtxx;},
+                        4 => {self.rta[4] = rtxx;},
+                        5 => {self.rta[5] = rtxx;},
+                        6 => {self.rta[6] = rtxx;},
+                        7 => {self.rta[7] = rtxx;},
+                        8 => {self.rta[8] = rtxx;},
+                        9 => {self.rta[9] = rtxx;},
+                        10 => {self.rta[10] = rtxx;},
+                        11 => {self.rta[11] = rtxx;},
+                        12 => {self.rta[12] = rtxx;},
+                        13 => {self.rta[13] = rtxx;},
+                        14 => {self.rta[14] = rtxx;},
+                        15 => {self.rta[15] = rtxx;},
+                        _ => (),
+                    }
+                    self.text_a = format![
+                        "{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}", 
+                        self.rta[0], 
+                        self.rta[1], 
+                        self.rta[2], 
+                        self.rta[3], 
+                        self.rta[4] , 
+                        self.rta[5], 
+                        self.rta[6], 
+                        self.rta[7], 
+                        self.rta[8], 
+                        self.rta[9], 
+                        self.rta[10], 
+                        self.rta[11], 
+                        self.rta[12], 
+                        self.rta[13], 
+                        self.rta[14], 
+                        self.rta[15]
+                    ]
+                },
+                0x10 => {
+                    match text_segment {
+                        0 => {self.rtb[0] = rtxx;},
+                        1 => {self.rtb[1] = rtxx;},
+                        2 => {self.rtb[2] = rtxx;}
+                        3 => {self.rtb[3] = rtxx;},
+                        4 => {self.rtb[4] = rtxx;},
+                        5 => {self.rtb[5] = rtxx;},
+                        6 => {self.rtb[6] = rtxx;},
+                        7 => {self.rtb[7] = rtxx;},
+                        8 => {self.rtb[8] = rtxx;},
+                        9 => {self.rtb[9] = rtxx;},
+                        10 => {self.rtb[10] = rtxx;},
+                        11 => {self.rtb[11] = rtxx;},
+                        12 => {self.rtb[12] = rtxx;},
+                        13 => {self.rtb[13] = rtxx;},
+                        14 => {self.rtb[14] = rtxx;},
+                        15 => {self.rtb[15] = rtxx;},
+                        _ => (),
+                    }
+                    self.text_b = format![
+                        "{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}", 
+                        self.rtb[0], 
+                        self.rtb[1], 
+                        self.rtb[2], 
+                        self.rtb[3], 
+                        self.rtb[4] , 
+                        self.rtb[5], 
+                        self.rtb[6], 
+                        self.rtb[7], 
+                        self.rtb[8], 
+                        self.rtb[9], 
+                        self.rtb[10], 
+                        self.rtb[11], 
+                        self.rtb[12], 
+                        self.rtb[13], 
+                        self.rtb[14], 
+                        self.rtb[15]
+                    ]
+                }
+                _ => (),
+
+            }
+            
+        }
+
+        if group_type == 0x40 {
+            let mut hour  = f32::from(rdsc_h & 0xF0) / 16.0 + f32::from(rdsc_l & 0x01) * 16.0;
+            let mut minute  = f32::from(rdsd_l & 0xC0) / 64.0 + f32::from(rdsd_h & 0x0F) * 4.0;
+            let local_time = f32::from(rdsd_l & 0x20);
+            let local_time_offset = f32::from(rdsd_l & 0x1F) * 30.0;
+            let minute_temp = hour * 60.0 + minute;
+
+            if local_time == 0.0 {
+                hour = (minute_temp + local_time_offset) / 60.0;
+                minute = minute_temp + local_time_offset - (hour * 60.0);
+                if hour >= 24.0 {
+                    hour -= 24.0;
+                }
+            } else {
+                hour = (minute_temp - local_time_offset) / 60.0;
+                minute = minute_temp - local_time_offset - (hour * 60.0);
+                if hour < 0.0 {
+                    hour += 24.0;
+                }
+            }
+
+            self.time = format!("{:02}:{:02}", hour as u32, minute as u32);
+
+            // let mjd: i32 = ((((i32::from)rdsd_h * 256) + (i32::from(rdsd_l & 0xFE)) / 2) + (i32::from(rdsd_l & 0x03) * 32768);
+            let mjd = (i32::from(rdsd_h) * 256 + i32::from(rdsd_l & 0xFE)) / 2  + i32::from(rdsd_l & 0x03) * 32768;
+            self.date = self.date_fn(mjd);
 
         }
 
@@ -891,7 +1103,7 @@ impl MyApp {
             "Sound".to_owned()
         };
     }
-    fn date(&self, mjd: i32) -> String {
+    fn date_fn(&self, mjd: i32) -> String {
         let week = vec!["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
             let k: i32;
             let y_prime = ((mjd as f32 - 15078.2) / 365.25) as i32;
@@ -957,8 +1169,8 @@ impl MyApp {
             0x09 => {self.system_state(&buffer);},
             0x12 => {self.firmware_revision(&buffer);},
             0x32 => {self.fm_rsq_status(&buffer);},
-            0x09 => {self.fm_acf_status(&buffer);},
-            0x12 => {self.fm_rds_status(&buffer);},
+            0x33 => {self.fm_acf_status(&buffer);},
+            0x34 => {self.fm_rds_status(&buffer);},
             0x80 => {self.digital_service_list(&buffer);},
             0x84 => {self.get_digital_service_data(&buffer);},
             0xB2 => {self.dab_digigrad_status(&buffer);},
@@ -1394,23 +1606,27 @@ impl Default for MyApp {
             threshold: 17,
             device: String::from("USB HID Device"),
             status1: String::from("Tuner not connected"),
-            status2: String::from("PIC18LF25K50"),
+            status2: String::from(""),
             status3: String::from("No active"),
-            status4: String::from("PIC Firmware revision: 1.03 / Si Firmware revision: 6.0.10"),
-            frequency: 89.6,
-            program_id: String::from("F201"),
-            program_type: String::from("00 No program type"),
-            program_service: String::from("France Inter"),
+            status4: String::from(""),
+            frequency: 0.0,
+            program_id: String::from(""),
+            program_type: String::from(""),
+            program_service: String::from(""),
+            date: String::from("00/00/0000"),
+            time: String::from("00:00"),
+            rta: vec!["    ".to_string(); 16],
+            rtb: vec!["    ".to_string(); 16],
             text_a:  String::from("Alain is the best"),
             text_b:  String::from("and Mao is a funny cat."),
-            di: String::from("DI"),
-            stereo: String::from("Mono"),
-            head: String::from("Not Artificial Head"),
-            compressed: String::from("Not Compressed"),
-            dynamic: String::from("Dynamic PTY"),
-            ta : String::from("TA"),
-            tp : String::from("TP"),
-            ms : String::from("MS"),
+            di: String::from(""),
+            stereo: String::from(""),
+            head: String::from(""),
+            compressed: String::from(""),
+            dynamic: String::from(""),
+            ta : String::from(""),
+            tp : String::from(""),
+            ms : String::from(""),
             rssi: 0,
             snr: 0,
             multipath: 0,
@@ -1418,9 +1634,10 @@ impl Default for MyApp {
             frequency_offset: 0,
             soft_mute: 0,
             high_cut: 0.0,
+            soft_mute_attenuation: 0,
             mono: false,
             mute: false,
-            output: String::from("Analogic output"),
+            output: String::from(""),
             volume: 0,
             emphasis:  String::from(""),
             show_settings: false,
