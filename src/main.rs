@@ -1135,6 +1135,7 @@ impl MyApp {
     fn scan(&mut self) {
         self.message_dab = "Scan clicked".to_owned();
         self.scan_loading = true;
+        self.scan_command = true;
         if let Err(e) = self.test("capture_dab.bin") {
             eprintln!("Erreur de lecture de capture.bin : {e}");
         }
@@ -1280,10 +1281,14 @@ impl MyApp {
         self.fic_quality_dab = u32::from(buffer[12]);
         self.nb_service_dab = 0;
 
-        let command = u32::from(self.buffer_out[1]);
-        if command == 0x40 {
+        // let command = u32::from(self.buffer_out[1]);
+        // if command == 0x40 {
+        if self.scan_command {
+            println!("Scanning");
             // self.scan_progress = f32::from(self.tune_index);
             self.scan_progress = self.tune_index.trim().parse::<f32>().unwrap_or(0.0);
+            println!("Tune Frequency: {}", self.tune_frequency);
+            println!("Tune Index: {}", self.tune_index);
             self.scanning = format!("Scanning: {} Mhz", self.tune_frequency);
             if self.tune_index.trim().parse::<u32>().unwrap_or(0) == 39 {
                 self.scanning = format!("Scanning complete");
@@ -1861,6 +1866,7 @@ impl eframe::App for MyApp {
 
                 if ui.button("Close scan").clicked() {
                     self.scan_loading = false;
+                    self.scan_command = false;
                     // ui.label("Scan closed");
 
                 }
