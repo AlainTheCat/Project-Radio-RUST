@@ -1,18 +1,19 @@
 // use eframe::{egui::{self, accesskit::AriaCurrent::False}, wgpu::wgc::instance::CreateSurfaceError::FailedToCreateSurfaceForAnyBackend};
-use eframe::egui::{self, Color32, RichText};
+use eframe::egui::{self, Color32, Options, RichText};
 use egui_extras::{Column, TableBuilder};
 use serde::Deserialize;
 use std::error::Error;
 use std::fs;
-use hidapi::HidApi;
+// use hidapi::HidApi;
 use std::fs::File;
 use std::io::{BufReader, Read};
 
-const VID: u16 = 0x1234; 
-const PID: u16 = 0x4684; 
+// const VID: u16 = 0x1234; 
+// const PID: u16 = 0x4684; 
 
 const REPORT_SIZE: usize = 40; // Taille du rapport selon votre descripteur HID
 const NB_ROW: usize = 40; // Taille du tableau dans la fenêtre Scan
+const IMAGE_SIZE: usize = 23400; // Taille d'une image
 
 const FIELD_MARGIN: f32 = 10.0;
 
@@ -147,7 +148,7 @@ struct MyApp {
     multipath: u32,
     stereo_blend: i32,
     frequency_offset: i32,
-    soft_mute: i32,
+    // soft_mute: i32,
     high_cut: f32,
     soft_mute_attenuation: i32,
     program_id: String,
@@ -178,7 +179,7 @@ struct MyApp {
     component_id: String,
     eid: String,
     component_label: String,
-    service: String,
+    // service: String,
     tune_frequency: String,
     tune_index: String,
     current_service: String,
@@ -196,15 +197,18 @@ struct MyApp {
     mono_dab: bool,
     mute_dab: bool,
     output_dab: String,
-    chemin_image: String,
-    index_image: u32,
-    picture_name: String,
     message_dab: String,
     scan_loading: bool,
     bit_rate: u32,
     sample_rate: f32,
     audio_info: String,
     image_start: bool,
+    new_image_ready: bool,
+    image_bytes: Vec<u8>,
+    index_image: u32,
+    picture_name: String,
+    texture: Option<egui::TextureHandle>,
+    chemin_image: String,
     dls_type: u32,
     dls_length: u32,
     dynamic_label: String,
@@ -426,22 +430,6 @@ impl MyApp {
             self.show_text(ui, String::from("TA"), self.ta);
             self.show_text(ui, String::from("TP"), self.tp);
             self.show_text(ui, String::from("MS"), self.ms);
-
-            // let mut ta_ref: &str = &self.ta;
-            // ui.add(
-            //     egui::TextEdit::singleline(&mut ta_ref)
-            //     .desired_width(80.0),
-            // );
-            // let mut tp_ref: &str = &self.tp;
-            // ui.add(
-            //     egui::TextEdit::singleline(&mut tp_ref)
-            //     .desired_width(80.0),
-            // );
-            // let mut ms_ref: &str = &self.ms;
-            // ui.add(
-            //     egui::TextEdit::singleline(&mut ms_ref)
-            //     .desired_width(80.0),
-            // );
         });
         ui.add_space(FIELD_MARGIN);
 
@@ -525,11 +513,21 @@ impl MyApp {
             self.scan();
             }
         });
-        let uri = format!("file:///{}", self.chemin_image);
-        ui.add(
-        egui::Image::new(uri)
-            .fit_to_exact_size(egui::vec2(320.0, 240.0)),
-        );
+        
+        if self.new_image_ready {
+                let ctx = ui.ctx().clone();
+                self.load_image(&ctx);
+                self.new_image_ready = false;
+            }
+            if let Some(tex) = &self.texture {
+                ui.image(tex); // ou ui.add(egui::Image::new(tex).max_width(400.0))
+            } else {
+                let uri = format!("file:///{}", self.chemin_image);
+                ui.add(
+                egui::Image::new(uri)
+                    .fit_to_exact_size(egui::vec2(320.0, 240.0)),
+                );
+            }
         ui.add_space(FIELD_MARGIN);
         ui.horizontal(|ui| {
             let mut index_image_ref: &str = &self.index_image.to_string();
@@ -634,10 +632,10 @@ impl MyApp {
         let snr_dab_str = self.snr_dab.to_string();
         let cnr_dab_str = self.cnr_dab.to_string();
         let fic_quality_dab_str = self.fic_quality_dab.to_string();
-        ui.add(egui::ProgressBar::new(self.rssi as f32 / 100.0).show_percentage().text(format!("RSSI: {rssi_dab_str} dbµV")));
-        ui.add(egui::ProgressBar::new(self.snr as f32 / 100.0).show_percentage().text(format!("SNR: {snr_dab_str} db")));
-        ui.add(egui::ProgressBar::new(self.multipath as f32 / 100.0).show_percentage().text(format!("Multipath: {cnr_dab_str} db")));
-        ui.add(egui::ProgressBar::new(self.stereo_blend as f32 / 100.0).show_percentage().text(format!("Stereo Blend: {fic_quality_dab_str} %")));
+        ui.add(egui::ProgressBar::new(self.rssi_dab as f32 / 100.0).show_percentage().text(format!("RSSI: {rssi_dab_str} dbµV")));
+        ui.add(egui::ProgressBar::new(self.snr_dab as f32 / 100.0).show_percentage().text(format!("SNR: {snr_dab_str} db")));
+        ui.add(egui::ProgressBar::new(self.cnr_dab as f32 / 100.0).show_percentage().text(format!("Multipath: {cnr_dab_str} db")));
+        ui.add(egui::ProgressBar::new(self.fic_quality_dab as f32 / 100.0).show_percentage().text(format!("Stereo Blend: {fic_quality_dab_str} %")));
 
         ui.add_space(FIELD_MARGIN);
 
@@ -765,11 +763,10 @@ impl MyApp {
             }
             if ui.button("Test").clicked() {
                 // self.test();
-                if let Err(e) = self.test("capture2.bin") {
+                if let Err(e) = self.test("capture_dab.bin") {
                     eprintln!("Erreur de lecture de capture.bin : {e}");
                 }
             }
-
         });
 
 
@@ -801,10 +798,10 @@ impl MyApp {
                     //     println!("#{count} : {:02X?}", &buf[..40]);
                     // }
                     if count <= 1000 {
-                    let hex_bytes: Vec<String> = buf[..40]
-                        .iter()
-                        .map(|b| format!("0x{:02X}", b))
-                        .collect();
+                    // let hex_bytes: Vec<String> = buf[..40]
+                    //     .iter()
+                    //     .map(|b| format!("0x{:02X}", b))
+                    //     .collect();
                     // println!("#{count} : [{}]", hex_bytes.join(", "));
                     self.on_read(&buf);
     }
@@ -876,7 +873,7 @@ impl MyApp {
             pty = 32;
         }
         self.program_type = String::from(PTY[pty as usize]);
-        let mut group_type = rdsb_h & 0xF0;
+        let group_type = rdsb_h & 0xF0;
 
         if group_type == 0x00 {
             let di_segment = rdsb_l & 0x03;
@@ -944,7 +941,7 @@ impl MyApp {
                 _ => ()
             }
             self.program_service = format!("{}{}{}{}", self.ps1, self.ps2, self.ps3, self.ps4);
-            println!("Program service: {}", self.program_service)
+            // println!("Program service: {}", self.program_service)
 
         }
         if group_type == 0x20 {
@@ -1066,7 +1063,7 @@ impl MyApp {
             }
 
             self.time = format!("{:02}:{:02}", hour as u32, minute as u32);
-            println!("Time: {}", self.time);
+            // println!("Time: {}", self.time);
 
             // let mjd: i32 = ((((i32::from)rdsd_h * 256) + (i32::from(rdsd_l & 0xFE)) / 2) + (i32::from(rdsd_l & 0x03) * 32768);
             let mjd = (i32::from(rdsc_h) * 256 + i32::from(rdsc_l & 0xFE)) / 2  + i32::from(rdsb_l & 0x03) * 32768;
@@ -1138,6 +1135,11 @@ impl MyApp {
     fn scan(&mut self) {
         self.message_dab = "Scan clicked".to_owned();
         self.scan_loading = true;
+        if let Err(e) = self.test("capture_dab.bin") {
+            eprintln!("Erreur de lecture de capture.bin : {e}");
+        }
+
+
     }
     fn on_mono_dab_changed(&mut self) {
         self.message_dab = if self.mono_dab {
@@ -1154,11 +1156,19 @@ impl MyApp {
         };
     }
     fn on_title_artist_changed(&mut self) {
-        self.message_dab = if self.title_artist {
-            "Title".to_owned()
+        if self.title_artist {
+            if let Some((left, right)) = self.dynamic_label.split_once(" - ") {
+            self.title = left.to_string();
+            self.artist = right.to_string();
+            self.message_dab = String::from("Title and Artist are separate");
+            } else {
+                self.message_dab = String::from("Separation impossible");
+            }
         } else {
-            "Artist".to_owned()
-        };
+            self.title = String::from("");
+            self.artist = String::from(&self.dynamic_label);
+            self.message_dab = String::from("Title and Artist are together");
+        }
     }
 
     fn on_read(&mut self, buffer: &[u8]) {
@@ -1291,11 +1301,11 @@ impl MyApp {
     }
 
     // Ajoute une lignes au tableau des services lors des scans
-    fn add_row_scan(&mut self, info: Service) {
-        if self.rows_scan.len() < NB_ROW {
-            self.rows_scan.push(info);
-        }
-    }
+    // fn add_row_scan(&mut self, info: Service) {
+    //     if self.rows_scan.len() < NB_ROW {
+    //         self.rows_scan.push(info);
+    //     }
+    // }
 
     fn ensemble_info(&mut self, buffer: &[u8]) {
         self.eid = format!("0x{:02X}{:02X}",buffer[8] , buffer[8]);
@@ -1318,8 +1328,6 @@ impl MyApp {
         self.service_list_not_available = true;
 
     }
-
-
 
     // Audio Information
     fn dab_get_audio_info(&mut self, buffer: &[u8]) {
@@ -1361,22 +1369,36 @@ impl MyApp {
         data.iter().map(|&b| DLS_ASCII[b as usize] as char).collect()
     }
 
-    fn dab_check_service_list(&mut self) {
-        let buffer_in: Vec<u8> = vec! [0xFF, 0x81, 0x80, 0x00, 0xC0, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x54, 0x53,
-                         0x46, 0x20, 0x4A, 0x41, 0x5A, 0x5A, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20,
-                         0x00, 0xFF, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
-        // Message "DAB ERROR" "Service List is not available !!!" "Check your antenna or start a new scan."
-        if buffer_in[0] == 0xff {
-            self.service_list_not_available = true;
+    // fn dab_check_service_list(&mut self) {
+    //     let buffer_in: Vec<u8> = vec! [0xFF, 0x81, 0x80, 0x00, 0xC0, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x54, 0x53,
+    //                      0x46, 0x20, 0x4A, 0x41, 0x5A, 0x5A, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20,
+    //                      0x00, 0xFF, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
+    //     // Message "DAB ERROR" "Service List is not available !!!" "Check your antenna or start a new scan."
+    //     if buffer_in[0] == 0xff {
+    //         self.service_list_not_available = true;
 
+    //     }
+    // }
+
+    // fn dab_loading_picture(&mut self) {
+
+    // }
+
+    fn load_image(&mut self, ctx: &egui::Context) {
+        match image::load_from_memory(&self.image_bytes) {
+            Ok(img) => {
+                let rgba = img.to_rgba8();
+                let taille = [rgba.width() as usize, rgba.height() as usize];
+                let color_image =
+                    egui::ColorImage::from_rgba_unmultiplied(taille, rgba.as_raw());
+                self.texture =
+                    Some(ctx.load_texture("mon_image", color_image, Default::default()));
+            }
+            Err(e) => eprintln!("Décodage impossible : {e}"),
         }
-    }
-    fn dab_loading_picture(&mut self) {
-
     }
 
     fn get_digital_service_data(&mut self, buffer: &[u8]) {
-        self.picture_name = String::from("");
         self.packet_index =  u32::from(buffer[6]);
         if self.packet_index == 0x00 {
             self.pad_data_type = u32::from(buffer[11]);
@@ -1388,36 +1410,28 @@ impl MyApp {
                         0x00 => {
                             self.dynamic_label = String::from("");
                             if self.dls_length > 9 {
-                                // self.dynamic_label = self.decode(&buffer[30..40]);
                                 self.dynamic_label = buffer[30..40].iter().map(|&b| b as char).collect();
                                 self.dls_length = self.dls_length - 10;
                             } else {
                                 let length: usize = (self.dls_length as usize) + 30 ;
-                                // self.dynamic_label = self.decode(&buffer[30..length]);
                                 self.dynamic_label = buffer[30..length].iter().map(|&b| b as char).collect();
                             }
                         },
                         0x80 => {
                             self.dynamic_label = String::from("");
                             if self.dls_length > 9 {
-                                //self.dynamic_label = self.decode(&buffer[30..40]);
-                                // self.dynamic_label = String::from("CCCCCCCCCCCC");
                                 self.dynamic_label = buffer[30..40].iter().map(|&b| b as char).collect();
                                 self.dls_length = self.dls_length - 10;
                             } else {
                                 let length: usize = (self.dls_length as usize) + 30;
-                                // self.dynamic_label = self.decode(&buffer[30..length]);
-                                // self.dynamic_label = String::from("DDDDDDDDDDD");
                                 self.dynamic_label = buffer[30..length].iter().map(|&b| b as char).collect();
                             }
                         },
                         0x12 => {
-                            let dynamic_length: usize;
                             let title_len: usize;
                             let artist_len: usize;
                             let artist_index: usize;
                             if (u32::from(buffer[33]) != 0x00 ) && (u32::from(buffer[35]) != 0x00) && (u32::from(buffer[36]) != 0x00) {
-                                dynamic_length = self.dynamic_label.len();
                                 title_len = usize::from(buffer[33]) + 1;
                                 artist_len = usize::from(buffer[36]) + 1;
                                 artist_index = usize::from(buffer[35]);
@@ -1426,7 +1440,6 @@ impl MyApp {
                                 let artist = &self.dynamic_label[artist_index..stop];
                                 self.title = format!(" {title}");
                                 self.artist = format!(" {artist}");
-                                // self.title = format!("{dynamic_length} {title_len} {artist_len} {artist_index}")
                             } else {
                                 let artist_title = &self.dynamic_label;
                                 self.title = format!(" ");
@@ -1434,23 +1447,18 @@ impl MyApp {
                             }
                         },
                         0x92 => {
-                            let dynamic_length: usize;
                             let title_len: usize;
                             let artist_len: usize;
                             let artist_index: usize;
                             if (u32::from(buffer[33]) != 0x00 ) && (u32::from(buffer[35]) != 0x00) && (u32::from(buffer[36]) != 0x00) {
-                                dynamic_length = self.dynamic_label.len();
                                 title_len = usize::from(buffer[33]) + 1;
                                 artist_len = usize::from(buffer[36]) + 1;
                                 artist_index = usize::from(buffer[35]);
                                 let stop:usize =  artist_index + artist_len;
                                 let title = &self.dynamic_label[0..title_len];
                                 let artist = &self.dynamic_label[artist_index..stop];
-                                // let title = &self.dynamic_label[0..10];
-                                // let artist = &self.dynamic_label[0..10];
                                 self.title = format!(" {title}");
                                 self.artist = format!(" {artist}");
-                                // self.title = format!("{dynamic_length} {title_len} {artist_len} {artist_index}")
                             } else {
                                 let artist_title = &self.dynamic_label;
                                 self.title = format!("  ");
@@ -1470,12 +1478,13 @@ impl MyApp {
                         0x74 => {
                             // let result = String::from("");
                             // let result: Vec<u8> = Vec::new();
-                            let mut result: Vec<u8> = Vec::with_capacity(1024);
+                            // let mut result: Vec<u8> = Vec::with_capacity(1024);
                             self.index_image = 0;
                             if self.image_start {
                                 self.index_image = u32::from(buffer[31]) + 1;
                                 for it in 37..40 {
-                                    result.push(buffer[it]);
+                                    // result.push(buffer[it]);
+                                    self.image_bytes.push(buffer[it]);
                                 }
                                 self.sls_length -= 3;
                             }
@@ -1487,7 +1496,6 @@ impl MyApp {
             }
         } else {
             self.pay_load_length = u32::from(buffer[7]);
-            // self.pad_data_type = u32::from(buffer[11]);
             match self.pad_data_type {
                 0x80 => {
                     if self.pay_load_length > 1 {
@@ -1496,31 +1504,22 @@ impl MyApp {
                                 if self.dls_length > 32 {
                                     let suffix: String = buffer[8..40].iter().map(|&b| b as char).collect();
                                     self.dynamic_label.push_str(&suffix);
-                                    // self.dynamic_label = self.dynamic_label + buffer[8..40].iter().map(|&b| b as char).collect();
-                                    // self.dynamic_label = self.decode(&buffer[8..40]);
                                     self.dls_length -= 32;
                                 } else {
                                     let length: usize = (self.dls_length + 8) as usize;
                                     let suffix: String = buffer[8..length].iter().map(|&b| b as char).collect();
-                                    
                                     self.dynamic_label.push_str(&suffix);
-                                    // self.dynamic_label = self.dynamic_label + buffer[8..length].iter().map(|&b| b as char).collect();
-                                    // self.dynamic_label = self.decode(&buffer[8..length]);
                                 }
                             },
                             0x80 => {
                                 if self.dls_length > 32 {
                                     let suffix: String = buffer[8..40].iter().map(|&b| b as char).collect();
                                     self.dynamic_label.push_str(&suffix);
-                                    // self.dynamic_label = self.decode(&buffer[8..40]);
                                     self.dls_length -= 32;
                                 } else {
                                     let length: usize = (self.dls_length + 8) as usize;
                                     let suffix: String = buffer[8..length].iter().map(|&b| b as char).collect();
-                                    
                                     self.dynamic_label.push_str(&suffix);
-                                    // self.dynamic_label = self.dynamic_label + buffer[8..length].iter().map(|&b| b as char).collect();
-                                    // self.dynamic_label = self.decode(&buffer[8..length]);
                                 }
                             }
                             _ => (),
@@ -1531,27 +1530,33 @@ impl MyApp {
                     if self.pay_load_length > 2 {
                         match self.mot_sls_type {
                             0x73 => {
-                                // for it in 20..28 {
-                                    // self.picture_name = String::from("picture.jpg");
-                                 // }
                                 self.picture_name = buffer[20..28].iter().map(|&b| b as char).collect();
                                 if self.picture_name != "" {
-                                    self.dab_loading_picture();
+                                    // self.dab_loading_picture().
+                                    // ("Picture name: {}", self.picture_name);
+                                    self.image_start = false;
+                                    // self.debug_bytes();
+                                    std::fs::write("recu.jpg", &self.image_bytes).unwrap();
+
+                                    self.new_image_ready = true;
                                 }
                                 self.image_start = true;
                             },
                             0x74 => {
                                 if self.image_start {
-                                    let mut result: Vec<u8> = Vec::with_capacity(1024);
+                                    // let mut result: Vec<u8> = Vec::with_capacity(1024);
                                     if self.sls_length > 32 {
-                                        for it in 8..39 {
-                                            result.push(buffer[it]);
-                                            self.sls_length -= 32;
+                                        for it in 8..40 {
+                                            // result.push(buffer[it]);
+                                            self.image_bytes.push(buffer[it]);
+                                            
                                         }
+                                        self.sls_length -= 32;
                                     } else {
                                         let length: usize = self.sls_length as usize + 8;
                                         for it in 8..length {
-                                            result.push(buffer[it]);
+                                            // result.push(buffer[it]);
+                                            self.image_bytes.push(buffer[it]);
                                         }
                                     }
                                 }
@@ -1565,12 +1570,23 @@ impl MyApp {
         }
     }
 
-    fn soft_labels_artist_title(&mut self) {
-        if let Some((left, right)) = self.dynamic_label.split_once(" - ") {
-            self.title = left.to_string();
-            self.artist = right.to_string();
-        }
-        }
+    // fn soft_labels_artist_title(&mut self) {
+    //     if let Some((left, right)) = self.dynamic_label.split_once(" - ") {
+    //         self.title = left.to_string();
+    //         self.artist = right.to_string();
+    //     }
+    //     }
+
+    fn debug_bytes(&mut self) {
+    let n = self.image_bytes.len();
+    println!("Taille du vecteur : {n} octets");
+
+    let debut = &self.image_bytes[..n.min(32)];
+    let fin = &self.image_bytes[n.saturating_sub(16)..];
+
+    println!("Début : {}", debut.iter().map(|b| format!("{b:02X}")).collect::<Vec<_>>().join(" "));
+    println!("Fin   : {}", fin.iter().map(|b| format!("{b:02X}")).collect::<Vec<_>>().join(" "));
+}
 
 }
 
@@ -1635,7 +1651,7 @@ impl Default for MyApp {
             multipath: 0,
             stereo_blend: 0,
             frequency_offset: 0,
-            soft_mute: 0,
+            // soft_mute: 0,
             high_cut: 0.0,
             soft_mute_attenuation: 0,
             mono: false,
@@ -1649,7 +1665,7 @@ impl Default for MyApp {
             message: String::from("FM"),
             // DAB
             service_list_not_available: false,
-            service: String::from(""),
+            // service: String::from(""),
             tune_frequency: String::from(""),
             tune_index: String::from(""),
             component_label: String::from(""),
@@ -1663,7 +1679,7 @@ impl Default for MyApp {
             date_time: String::from("Date: 0000/00/00 Time: 00:00:00"),
             title: String::from("TITLE"),
             artist: String::from("ARTISTE"),
-            title_artist: true,
+            title_artist: false,
             nb_service_dab: 0,
             valid_dab: 0,
             rssi_dab: 0,
@@ -1678,7 +1694,10 @@ impl Default for MyApp {
             bit_rate: 0,
             sample_rate: 0.0,
             audio_info: String::from("Bit Rate: 0 kbps - Sample Rate: 00.0 kHz"),
+            image_bytes: Vec::with_capacity(IMAGE_SIZE),
+            texture: None,
             image_start: false,
+            new_image_ready: false,
             dls_type: 0,
             dls_length: 0,
             dynamic_label: String::from("LEAN ON ME - THOMAS ENHCO / STEPHANE KERECKI"),
