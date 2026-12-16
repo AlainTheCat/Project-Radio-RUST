@@ -640,9 +640,9 @@ impl MyApp {
         ui.add_space(FIELD_MARGIN);
 
         ui.horizontal(|ui| {
-            if ui.button("Test Scan").clicked() {
-                self.scan();
-            }
+            // if ui.button("Test Scan").clicked() {
+            //     self.scan();
+            // }
             if ui.button("Test List not available").clicked() {
                 let buffer_in: Vec<u8> = vec! [0xFF, 0x81, 0x80, 0x00, 0xC0, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x54, 0x53,
                          0x46, 0x20, 0x4A, 0x41, 0x5A, 0x5A, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20,
@@ -763,7 +763,7 @@ impl MyApp {
             }
             if ui.button("Test").clicked() {
                 // self.test();
-                if let Err(e) = self.test("capture_dab.bin") {
+                if let Err(e) = self.test("capture_dab_scan.bin") {
                     eprintln!("Erreur de lecture de capture.bin : {e}");
                 }
             }
@@ -1246,14 +1246,19 @@ impl MyApp {
         self.component_id = format!("0x{:02X}{:02X}{:02X}{:02X}",buffer[39], buffer[38], buffer[37], buffer[36]);
         if self.scan_command {
             self.nb_service_dab += 1;
+            println!("Nb service: {}", self.nb_service_dab);
             self.total_services += 1;
-
+            println!("Nb total service: {}", self.total_services);
         }
     }
 
     fn dab_digigrad_status(&mut self, buffer: &[u8]) {
         self.tune_frequency = (u32::from(buffer[19]) * 0x1000000 + u32::from(buffer[18]) * 0x10000 + u32::from(buffer[17]) * 0x100 + u32::from(buffer[16])).to_string();
         self.tune_index = (u32::from(buffer[20])).to_string();
+        let freq: String = format!("{} {} {} {}",buffer[19], buffer[18], buffer[17], buffer[16] );
+        println!("{}", freq);
+        println!("Tune Frequency: {}", self.tune_frequency);
+        println!("Tune Index: {}", self.tune_index);
         if u32::from(buffer[27]) != self.jack_status {
             self.jack_status = u32::from(buffer[27]);
             match self.jack_status {
@@ -1287,8 +1292,8 @@ impl MyApp {
             println!("Scanning");
             // self.scan_progress = f32::from(self.tune_index);
             self.scan_progress = self.tune_index.trim().parse::<f32>().unwrap_or(0.0);
-            println!("Tune Frequency: {}", self.tune_frequency);
-            println!("Tune Index: {}", self.tune_index);
+            // println!("Tune Frequency: {}", self.tune_frequency);
+            // println!("Tune Index: {}", self.tune_index);
             self.scanning = format!("Scanning: {} Mhz", self.tune_frequency);
             if self.tune_index.trim().parse::<u32>().unwrap_or(0) == 39 {
                 self.scanning = format!("Scanning complete");
