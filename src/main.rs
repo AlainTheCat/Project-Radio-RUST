@@ -1,13 +1,13 @@
 // use eframe::{egui::{self, accesskit::AriaCurrent::False}, wgpu::wgc::instance::CreateSurfaceError::FailedToCreateSurfaceForAnyBackend};
 use eframe::egui::{self, Color32, Options, RichText};
 use egui_extras::{Column, TableBuilder};
-use serde::Deserialize;
+use serde::{Serialize,Deserialize};
 use std::error::Error;
 use std::fs;
 // use hidapi::HidApi;
 use std::fs::File;
 use std::io::{BufReader, Read};
-
+use std::collections::BTreeMap;
 // const VID: u16 = 0x1234; 
 // const PID: u16 = 0x4684; 
 
@@ -94,16 +94,45 @@ struct Preset {
     name: String,
 }
 
-#[derive(Debug, Deserialize)]
+// #[derive(Debug, Deserialize)]
+// struct Service {
+//     service_name: String,
+//     service_id: String,
+//     component_id: String,
+//     tune_index: String,
+//     tune_frequency: String,
+//     eid: String,
+//     component_label: String,
+//     preset: String,
+// }
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 struct Service {
+    #[serde(rename = "serviceName")]
     service_name: String,
+    #[serde(rename = "serviceID")]
     service_id: String,
+    #[serde(rename = "componentID")]
     component_id: String,
+    #[serde(rename = "tuneIndex")]
     tune_index: String,
+    #[serde(rename = "tuneFrequency")]
     tune_frequency: String,
+    #[serde(rename = "EID")]
     eid: String,
+    #[serde(rename = "componentLabel")]
     component_label: String,
+    #[serde(rename = "")]
     preset: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct Scan {
+    tune_index: u32,
+    frequency: u32,
+    rssi: u32,
+    valid: u32,
+    nb_services: u32,
 }
 
 fn load_items(path: &str) -> Result<Vec<Preset>, Box<dyn Error>> {
@@ -112,10 +141,17 @@ fn load_items(path: &str) -> Result<Vec<Preset>, Box<dyn Error>> {
     Ok(stations)
 }
 
+// fn load_services(path: &str) -> Result<Vec<Service>, Box<dyn Error>> {
+//     let content = fs::read_to_string(path)?;
+//     let services: Vec<Service> = serde_json::from_str(&content)?;
+//     Ok(services)
+// }
+
 fn load_services(path: &str) -> Result<Vec<Service>, Box<dyn Error>> {
     let content = fs::read_to_string(path)?;
-    let services: Vec<Service> = serde_json::from_str(&content)?;
-    Ok(services)
+    let map: BTreeMap<u32, Service> = serde_json::from_str(&content)?;
+    // BTreeMap itère dans l'ordre croissant des clés : "1", "2", ..., "10", ...
+    Ok(map.into_values().collect())
 }
 
 // let presets = load_items("stations.json");
@@ -174,14 +210,15 @@ struct MyApp {
     // Central Panel Page DabRadio
     service_list_not_available: bool,
     services: Vec<Service>,
+    new_services: Vec<Service>,
     service_name: String,
     service_id: String,
     component_id: String,
     eid: String,
     component_label: String,
     // service: String,
-    tune_frequency: String,
-    tune_index: String,
+    tune_frequency: u32,
+    tune_index: u32,
     current_service: String,
     date_time: String,
     title: String,
@@ -225,7 +262,7 @@ struct MyApp {
     selected_page: String,
     
     // Scan Window
-    rows_scan: Vec<Service>,
+    rows_scan: Vec<Scan>,
     scan_command: bool,
     scanning: String,
     scan_progress: f32,
@@ -510,7 +547,12 @@ impl MyApp {
         ui.add_space(FIELD_MARGIN);
         ui.horizontal(|ui| {
             if ui.button("Scan").clicked() {
-            self.scan();
+                self.scan_command = true;
+                self.scan_loading = true;
+                // self.scan();
+                if let Err(e) = self.test("capture_dab_scan.bin") {
+                    eprintln!("Erreur de lecture de capture.bin : {e}");
+                }
             }
         });
         
@@ -763,6 +805,13 @@ impl MyApp {
             }
             if ui.button("Test").clicked() {
                 // self.test();
+                if let Err(e) = self.test("capture_dab.bin") {
+                    eprintln!("Erreur de lecture de capture.bin : {e}");
+                }
+            }
+            if ui.button("Test Scan").clicked() {
+                self.scan_command = true;
+                self.scan_loading = true;
                 if let Err(e) = self.test("capture_dab_scan.bin") {
                     eprintln!("Erreur de lecture de capture.bin : {e}");
                 }
@@ -817,6 +866,24 @@ impl MyApp {
     }
 
 // *** FM RADIO FUNCTIONS ***
+    fn save_services(& self, services: &[Service]) -> Result<(), Box<dyn std::error::Error>> {
+    // Numérotation à partir de 1, dans l'ordre du vecteur
+    let map: BTreeMap<u32, &Service> = services
+        .iter()
+        .enumerate()
+        .map(|(i, s)| (i as u32 + 1, s))
+        .collect();
+
+    // Indentation de 4 espaces comme dans ton modèle
+    let mut buf = Vec::new();
+    let fmt = serde_json::ser::PrettyFormatter::with_indent(b"    ");
+    let mut ser = serde_json::Serializer::with_formatter(&mut buf, fmt);
+    map.serialize(&mut ser)?;
+
+    std::fs::write("services_new.json", buf)?;
+    Ok(())
+}
+
     fn fm_rsq_status(&mut self, buffer: &[u8]) {
         let channel = (f32::from(buffer[11]) * 256.0 + f32::from(buffer[10])) / 100.0;
         self.frequency = channel;
@@ -1244,6 +1311,17 @@ impl MyApp {
         self.service_id = format!("0x{:02X}{:02X}{:02X}{:02X}",buffer[15], buffer[14], buffer[13], buffer[12]);
         self.service_name = buffer[20..35].iter().map(|&b| b as char).collect();
         self.component_id = format!("0x{:02X}{:02X}{:02X}{:02X}",buffer[39], buffer[38], buffer[37], buffer[36]);
+        let new_service = Service {
+                        service_name: self.service_name.clone(),
+                        service_id: self.service_id.clone(),
+                        component_id: self.component_id.clone(),
+                        tune_index: self.tune_index.to_string(),
+                        tune_frequency: self.tune_frequency.to_string(),
+                        eid: self.eid.clone(),
+                        component_label: self.component_label.clone(),
+                        preset: String::from(""),
+                    };
+        self.new_services.push(new_service);
         if self.scan_command {
             self.nb_service_dab += 1;
             println!("Nb service: {}", self.nb_service_dab);
@@ -1253,8 +1331,8 @@ impl MyApp {
     }
 
     fn dab_digigrad_status(&mut self, buffer: &[u8]) {
-        self.tune_frequency = (u32::from(buffer[19]) * 0x1000000 + u32::from(buffer[18]) * 0x10000 + u32::from(buffer[17]) * 0x100 + u32::from(buffer[16])).to_string();
-        self.tune_index = (u32::from(buffer[20])).to_string();
+        self.tune_frequency = u32::from(buffer[19]) * 0x1000000 + u32::from(buffer[18]) * 0x10000 + u32::from(buffer[17]) * 0x100 + u32::from(buffer[16]);
+        self.tune_index = u32::from(buffer[20]);
         let freq: String = format!("{} {} {} {}",buffer[19], buffer[18], buffer[17], buffer[16] );
         println!("{}", freq);
         println!("Tune Frequency: {}", self.tune_frequency);
@@ -1290,12 +1368,21 @@ impl MyApp {
         // if command == 0x40 {
         if self.scan_command {
             println!("Scanning");
+            // let index = self.tune_index.trim().parse::<u32>().unwrap_or(0);
+            let scan_element: Scan = Scan {
+                tune_index: self.tune_index,
+                frequency: self.tune_frequency,
+                rssi: self.rssi_dab,
+                valid: self.valid_dab,
+                nb_services: self.nb_service_dab,
+            };
+            self.rows_scan.push(scan_element);
             // self.scan_progress = f32::from(self.tune_index);
-            self.scan_progress = self.tune_index.trim().parse::<f32>().unwrap_or(0.0);
+            self.scan_progress = (self.tune_index as f32) * 2.5;
             // println!("Tune Frequency: {}", self.tune_frequency);
             // println!("Tune Index: {}", self.tune_index);
             self.scanning = format!("Scanning: {} Mhz", self.tune_frequency);
-            if self.tune_index.trim().parse::<u32>().unwrap_or(0) == 39 {
+            if self.tune_index == 39 {
                 self.scanning = format!("Scanning complete");
                 if self.total_services != 0 {
                     self.message_dab = String::from("Select a Service from the list");
@@ -1609,7 +1696,7 @@ impl Default for MyApp {
                 Vec::new() // ou vec![] avec quelques presets par défaut
             }
         };
-        let services = match load_services("services.json") {
+        let services = match load_services("services_new.json") {
             Ok(p) => p,
             Err(e) => {
                 eprintln!("Impossible de charger services.json : {e}");
@@ -1674,10 +1761,11 @@ impl Default for MyApp {
             selected_page:  String::from(""),
             message: String::from("FM"),
             // DAB
+            new_services: Vec::with_capacity(60),
             service_list_not_available: false,
             // service: String::from(""),
-            tune_frequency: String::from(""),
-            tune_index: String::from(""),
+            tune_frequency: 0,
+            tune_index: 0,
             component_label: String::from(""),
             eid: String::from(""),
             service_id: String::from(""),
@@ -1822,9 +1910,10 @@ impl eframe::App for MyApp {
                 ui.add_space(FIELD_MARGIN);
                 ui.horizontal(|ui| {
                     let scan_progress_str = self.scan_progress.to_string();
-                    ui.add(egui::ProgressBar::new(self.scan_progress as f32 / 100.0).show_percentage()
+                    ui.add(egui::ProgressBar::new(self.scan_progress as f32 / 100.0)
+                    .show_percentage()
                     .desired_width(200.0)
-                    .text(format!(": {scan_progress_str} %"))
+                    .text(format!("Scan : {scan_progress_str} %"))
                     );
                     let mut scanning_ref: &str = &self.scanning;
                     ui.add(
@@ -1859,21 +1948,45 @@ impl eframe::App for MyApp {
                     })
                     .body(|body| {
                         body.rows(20.0, self.rows_scan.len(), |mut row| {
-                            let r = &self.rows_scan[row.index()];
-                            row.col(|ui| { ui.label(""); });
-                            row.col(|ui| { ui.label(""); });
-                            row.col(|ui| { ui.label(""); });
-                            row.col(|ui| { ui.label(""); });
-                            row.col(|ui| { ui.label(""); });
+                            let this_row = &self.rows_scan[row.index()];
+                            let this_tune_index = &this_row.tune_index;
+                            let this_frequency = &this_row.frequency;
+                            let this_rssi = &this_row.rssi;
+                            let this_valid = &this_row.valid;
+                            let this_nb_services = &this_row.nb_services;
+                            row.col(|ui| { ui.label(this_tune_index.to_string()); });
+                            row.col(|ui| { ui.label(this_frequency.to_string()); });
+                            row.col(|ui| { ui.label(this_rssi.to_string()); });
+                            row.col(|ui| { ui.label(this_valid.to_string()); });
+                            row.col(|ui| { ui.label(this_nb_services.to_string()); });
                         });
                     });
                 
 
-                if ui.button("Close scan").clicked() {
+                if ui.button("Close Scan").clicked() {
+                    self.rows_scan.clear();
                     self.scan_loading = false;
                     self.scan_command = false;
                     // ui.label("Scan closed");
-
+                }
+                if ui.button("Save Services List and Close Scan").clicked() {
+                    // let new_service = Service {
+                    //     service_name: String::from("ALPES 1 GRENOBLE"),
+                    //     service_id: String::from("0x0000F431"),
+                    //     component_id: String::from("0x01FE000D"),
+                    //     tune_index: String::from("18"),
+                    //     tune_frequency: String::from("206352"),
+                    //     eid: String::from("0x4AF0 "),
+                    //     component_label: String::from("Grenoble-Local  "),
+                    //     preset: String::from(""),
+                    // };
+                    // self.new_services.push(new_service);
+                    if let Err(e) = self.save_services(&self.new_services) {
+                        eprintln!("Erreur d'enregistrement : {e}");
+                    }
+                    self.rows_scan.clear();
+                    self.scan_loading = false;
+                    self.scan_command = false;
                 }
             });
         }
