@@ -4,17 +4,25 @@ use egui_extras::{Column, TableBuilder};
 use serde::{Serialize,Deserialize};
 use std::error::Error;
 use std::fs;
-// use hidapi::HidApi;
-use std::fs::File;
+// use std::fs::File;
 use std::io::{BufReader, Read};
 use std::collections::BTreeMap;
-// const VID: u16 = 0x1234; 
-// const PID: u16 = 0x4684; 
 
+use hidapi::{HidApi, HidDevice};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::sync::Arc;
+use std::thread;
+use std::time::{Duration, Instant};
+use std::fs::File;
+use std::io::{BufWriter, Write};
+
+const VID: u16 = 0x1234; 
+const PID: u16 = 0x4684; 
 const REPORT_SIZE: usize = 40; // Taille du rapport selon votre descripteur HID
+
 const NB_ROW: usize = 40; // Taille du tableau dans la fenêtre Scan
 const IMAGE_SIZE: usize = 23400; // Taille d'une image
-
 const FIELD_MARGIN: f32 = 10.0;
 
 
@@ -86,6 +94,11 @@ enum Page {
     DabRadio,
 }
 
+struct HidLink {
+    cmd_tx: Sender<Vec<u8>>,
+    resp_rx: Receiver<Vec<u8>>,
+}
+
 #[derive(Debug, Deserialize)]
 struct Preset {
     id: u32,
@@ -94,17 +107,6 @@ struct Preset {
     name: String,
 }
 
-// #[derive(Debug, Deserialize)]
-// struct Service {
-//     service_name: String,
-//     service_id: String,
-//     component_id: String,
-//     tune_index: String,
-//     tune_frequency: String,
-//     eid: String,
-//     component_label: String,
-//     preset: String,
-// }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct Service {
@@ -135,6 +137,56 @@ struct Scan {
     nb_services: u32,
 }
 
+fn hid_worker(
+    device: hidapi::HidDevice,
+    cmd_rx: Receiver<Vec<u8>>,
+    resp_tx: Sender<Vec<u8>>,
+    ctx: egui::Context,
+) {
+    // ... votre code existant ...
+
+    let mut buf = [0u8; REPORT_SIZE];
+    loop {
+        // 1. Envoyer les commandes en attente
+        loop {
+            match cmd_rx.try_recv() {
+                Ok(cmd) => {
+                    if let Err(e) = device.write(&cmd) {
+                        eprintln!("Erreur d'écriture HID : {e}");
+                    }
+                }
+                Err(mpsc::TryRecvError::Empty) => break,
+                Err(mpsc::TryRecvError::Disconnected) => return,
+            }
+        }
+
+        // 2. Lire un rapport (timeout court : réactif aux nouvelles commandes)
+        match device.read_timeout(&mut buf, 5) {
+            Ok(0) => {}
+            Ok(n) => {
+                if resp_tx.send(buf[..n].to_vec()).is_err() {
+                    return;
+                }
+                ctx.request_repaint();
+            }
+            Err(e) => {
+                eprintln!("Erreur de lecture HID : {e}");
+                return;
+            }
+        }
+    }
+}
+
+fn make_cmd(code: u8, data: &[(usize, u8)]) -> Vec<u8> {
+    let mut cmd = vec![0u8; REPORT_SIZE + 1];
+    cmd[0] = 0x00; // Report ID
+    cmd[1] = code;
+    for &(idx, val) in data {
+        cmd[idx] = val;
+    }
+    cmd
+}
+
 fn load_items(path: &str) -> Result<Vec<Preset>, Box<dyn Error>> {
     let content = fs::read_to_string(path)?;
     let stations: Vec<Preset> = serde_json::from_str(&content)?;
@@ -158,6 +210,12 @@ fn load_services(path: &str) -> Result<Vec<Service>, Box<dyn Error>> {
 
 // #[derive(Default)]
 struct MyApp {
+    // HID interface
+    hid: Option<HidLink>,      // None si le device n'est pas branché
+    status: String,
+    rx_count: u64,
+    last_report: Vec<u8>,
+    // Main page
     page: Page,
     // Bottom Panel
     device: String,
@@ -275,6 +333,41 @@ struct MyApp {
 }
 
 impl MyApp {
+
+    fn new(cc: &eframe::CreationContext<'_>) -> Self {
+        let mut app = Self::default();      // charge JSON, état de l'interface...
+
+        match Self::connect(&cc.egui_ctx) {
+            Ok(link) => {
+                app.hid = Some(link);
+                app.status = "Connecté".into();
+            }
+            Err(e) => {
+                app.status = format!("Périphérique absent : {e}");
+            }
+        }
+        app
+    }
+
+    fn connect(ctx: &egui::Context) -> Result<HidLink, Box<dyn std::error::Error>> {
+        let api = HidApi::new()?;
+        let device = api.open(VID, PID)?;
+
+        let (cmd_tx, cmd_rx) = mpsc::channel::<Vec<u8>>();
+        let (resp_tx, resp_rx) = mpsc::channel::<Vec<u8>>();
+
+        let ctx = ctx.clone();
+        thread::spawn(move || hid_worker(device, cmd_rx, resp_tx, ctx));
+
+        Ok(HidLink { cmd_tx, resp_rx })
+    }
+
+    /// Envoie une commande si le device est connecté
+    fn send(&self, cmd: Vec<u8>) {
+        if let Some(h) = &self.hid {
+            let _ = h.cmd_tx.send(cmd);
+        }
+    }
 
     fn page1_ui(&mut self, ui: &mut egui::Ui) {
         ui.vertical_centered(|ui| {
@@ -515,7 +608,7 @@ impl MyApp {
     }
 
     fn page2_ui(&mut self, ui: &mut egui::Ui) {
-        self.open_dab();
+        // self.open_dab();
         ui.vertical_centered(|ui| {
             ui.add_space(20.0);
             ui.heading(if self.selected_page.trim().is_empty() {
@@ -809,12 +902,19 @@ impl MyApp {
                     eprintln!("Erreur de lecture de capture.bin : {e}");
                 }
             }
-            if ui.button("Test Scan").clicked() {
-                self.scan_command = true;
-                self.scan_loading = true;
-                if let Err(e) = self.test("capture_dab_scan.bin") {
-                    eprintln!("Erreur de lecture de capture.bin : {e}");
-                }
+            if ui.button("Test Open DAB").clicked() {
+                // self.open_dab();
+                println!("On DAB+");
+                // if let Err(e) = self.test("capture_dab_scan.bin") {
+                //     eprintln!("Erreur de lecture de capture.bin : {e}");
+                // }
+                let cmd = make_cmd(0x01, &[(2, 0x02), (5, 0x09), (6, 0xF2)]);
+                let _ = self.send(cmd);
+
+                let cmd = make_cmd(0x081, &[(2, 0x00), (3, 23), (4, 0x00), (5, 0x01), (6, 0xF2), (7, 0x00), (8, 0x00), (9, 0x08), (10, 0x00), (11, 0xFE), (12, 0x01), (13, 0x00), (14, 0x00), (15, 0x00)]);
+                let _ = self.send(cmd);
+
+
             }
         });
 
@@ -1191,6 +1291,10 @@ impl MyApp {
     }
     // *** DAB RADIO FUNCTIONS ***
     fn open_dab(&mut self) {
+        let cmd = make_cmd(0x01, &[(2, 0x02), (5, 0x09), (6, 0xF2)]);
+        let _ = self.send(cmd);
+        let cmd = make_cmd(0x081, &[(2, 0x00), (3, 23), (4, 0x00), (5, 0x01), (6, 0xF2), (7, 0x00), (8, 0x00), (9, 0x08), (10, 0x00), (11, 0xFE), (12, 0x01), (13, 0x00), (14, 0x00), (15, 0x00)]);
+        let _ = self.send(cmd);
         // self.buffer_out[1] = 0x01;
         // self.buffer_out[2] = 0x02;
         // self.buffer_out[5] = 0x09;
@@ -1206,9 +1310,8 @@ impl MyApp {
         if let Err(e) = self.test("capture_dab.bin") {
             eprintln!("Erreur de lecture de capture.bin : {e}");
         }
-
-
     }
+
     fn on_mono_dab_changed(&mut self) {
         self.message_dab = if self.mono_dab {
             "Stereo".to_owned()
@@ -1216,6 +1319,7 @@ impl MyApp {
             "Mono".to_owned()
         };
     }
+
     fn on_mute_dab_changed(&mut self) {
         self.message_dab = if self.mute_dab {
             "Mute".to_owned()
@@ -1223,6 +1327,7 @@ impl MyApp {
             "Sound".to_owned()
         };
     }
+
     fn on_title_artist_changed(&mut self) {
         if self.title_artist {
             if let Some((left, right)) = self.dynamic_label.split_once(" - ") {
@@ -1324,19 +1429,21 @@ impl MyApp {
         self.new_services.push(new_service);
         if self.scan_command {
             self.nb_service_dab += 1;
-            println!("Nb service: {}", self.nb_service_dab);
+            // println!("Nb service: {}", self.nb_service_dab);
+            let index: usize = self.tune_index as usize;
+            self.rows_scan[index].nb_services = self.nb_service_dab;
             self.total_services += 1;
-            println!("Nb total service: {}", self.total_services);
+            // println!("Nb total service: {}", self.total_services);
         }
     }
 
     fn dab_digigrad_status(&mut self, buffer: &[u8]) {
         self.tune_frequency = u32::from(buffer[19]) * 0x1000000 + u32::from(buffer[18]) * 0x10000 + u32::from(buffer[17]) * 0x100 + u32::from(buffer[16]);
         self.tune_index = u32::from(buffer[20]);
-        let freq: String = format!("{} {} {} {}",buffer[19], buffer[18], buffer[17], buffer[16] );
-        println!("{}", freq);
-        println!("Tune Frequency: {}", self.tune_frequency);
-        println!("Tune Index: {}", self.tune_index);
+        // let freq: String = format!("{} {} {} {}",buffer[19], buffer[18], buffer[17], buffer[16] );
+        // println!("{}", freq);
+        // println!("Tune Frequency: {}", self.tune_frequency);
+        // println!("Tune Index: {}", self.tune_index);
         if u32::from(buffer[27]) != self.jack_status {
             self.jack_status = u32::from(buffer[27]);
             match self.jack_status {
@@ -1396,13 +1503,6 @@ impl MyApp {
         }
 
     }
-
-    // Ajoute une lignes au tableau des services lors des scans
-    // fn add_row_scan(&mut self, info: Service) {
-    //     if self.rows_scan.len() < NB_ROW {
-    //         self.rows_scan.push(info);
-    //     }
-    // }
 
     fn ensemble_info(&mut self, buffer: &[u8]) {
         self.eid = format!("0x{:02X}{:02X}",buffer[8] , buffer[8]);
@@ -1674,16 +1774,16 @@ impl MyApp {
     //     }
     //     }
 
-    fn debug_bytes(&mut self) {
-    let n = self.image_bytes.len();
-    println!("Taille du vecteur : {n} octets");
+    // fn debug_bytes(&mut self) {
+    //     let n = self.image_bytes.len();
+    //     println!("Taille du vecteur : {n} octets");
 
-    let debut = &self.image_bytes[..n.min(32)];
-    let fin = &self.image_bytes[n.saturating_sub(16)..];
+    //     let debut = &self.image_bytes[..n.min(32)];
+    //     let fin = &self.image_bytes[n.saturating_sub(16)..];
 
-    println!("Début : {}", debut.iter().map(|b| format!("{b:02X}")).collect::<Vec<_>>().join(" "));
-    println!("Fin   : {}", fin.iter().map(|b| format!("{b:02X}")).collect::<Vec<_>>().join(" "));
-}
+    //     println!("Début : {}", debut.iter().map(|b| format!("{b:02X}")).collect::<Vec<_>>().join(" "));
+    //     println!("Fin   : {}", fin.iter().map(|b| format!("{b:02X}")).collect::<Vec<_>>().join(" "));
+    // }
 
 }
 
@@ -1704,7 +1804,11 @@ impl Default for MyApp {
             }
         };
         Self { 
-            buffer_out: vec![0,64],
+            hid: None,
+            status: "No connected".into(),
+            rx_count: 0,
+            last_report: Vec::new(),
+            buffer_out: vec![0; 40],
             presets,
             preset_name: String::new(),
             // preset_name:  String::from(""),
@@ -1823,6 +1927,19 @@ impl Default for MyApp {
 impl eframe::App for MyApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         // self.device = "USB HID Device";
+
+        let reports: Vec<Vec<u8>> = self
+            .hid
+            .as_ref()
+            .map(|h| h.resp_rx.try_iter().collect())
+            .unwrap_or_default();
+
+        for resp in reports {
+            self.rx_count += 1;
+            // self.handle_report(&resp);
+            self.on_read(&resp);
+        }
+
         self.setup_theme(ui.ctx());
         let panel_frame = 
             egui::Frame::side_top_panel(ui.style()).inner_margin(egui::Margin::symmetric(16, 12));
@@ -2026,13 +2143,26 @@ impl eframe::App for MyApp {
     }
 }
 
+impl MyApp {
+    fn handle_report(&mut self, resp: &[u8]) {
+        // Reprenez ici la fonction qui traitait votre buffer IN simulé.
+        self.last_report = resp.to_vec();
+    }
+}
+
+impl Drop for MyApp {
+    fn drop(&mut self) {
+        self.send(make_cmd(0x00, &[(4, 0x03), (5, 0xF0)]));
+        // laisse au thread le temps d'écrire la commande avant la fin du process
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+}
+
 fn main() -> Result<(), eframe::Error> {
 
     // Icône embarquée dans l'exécutable (PNG, idéalement 256x256)
     let icon = eframe::icon_data::from_png_bytes(include_bytes!("assets/radio.png"))
         .expect("Icône PNG invalide");
-
-    // let native_options= eframe::NativeOptions::default();
 
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
@@ -2044,12 +2174,14 @@ fn main() -> Result<(), eframe::Error> {
     };
 
     eframe::run_native(
-    "My Radio FM and DAB+",
-    options,
-    Box::new(|cc| {
-        egui_extras::install_image_loaders(&cc.egui_ctx);
-        Ok(Box::new(MyApp::default()))
-    }),
-)
+        "My Radio FM and DAB+",
+        options,
+        Box::new(|cc| {
+            egui_extras::install_image_loaders(&cc.egui_ctx);
+            // Ok(Box::new(MyApp::default()))
+            Ok(Box::new(MyApp::new(cc)))
+        }),
+    )
+
 }
 
