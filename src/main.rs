@@ -1,30 +1,25 @@
-// use eframe::{egui::{self, accesskit::AriaCurrent::False}, wgpu::wgc::instance::CreateSurfaceError::FailedToCreateSurfaceForAnyBackend};
 use eframe::egui::{self, Color32, Options, RichText};
 use egui_extras::{Column, TableBuilder};
 use serde::{Serialize,Deserialize};
 use std::error::Error;
 use std::fs;
-// use std::fs::File;
 use std::io::{BufReader, Read};
+use std::io::{BufWriter, Write};
+use std::time::{Duration, Instant};
 use std::collections::BTreeMap;
 
 use hidapi::{HidApi, HidDevice};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
-use std::sync::Arc;
 use std::thread;
-use std::time::{Duration, Instant};
-use std::fs::File;
-use std::io::{BufWriter, Write};
 
 const VID: u16 = 0x1234; 
 const PID: u16 = 0x4684; 
-const REPORT_SIZE: usize = 40; // Taille du rapport selon votre descripteur HID
+const REPORT_SIZE: usize = 40;      // Size according to your HID descriptor
 
-const NB_ROW: usize = 40; // Taille du tableau dans la fenêtre Scan
-const IMAGE_SIZE: usize = 23400; // Taille d'une image
+const NB_ROW: usize = 40;           // Number of scan lines
+const IMAGE_SIZE: usize = 23400;    // Image size
 const FIELD_MARGIN: f32 = 10.0;
-
 
 const DLS_ASCII: [u8; 256] = [
             32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32,
@@ -143,11 +138,9 @@ fn hid_worker(
     resp_tx: Sender<Vec<u8>>,
     ctx: egui::Context,
 ) {
-    // ... votre code existant ...
-
     let mut buf = [0u8; REPORT_SIZE];
     loop {
-        // 1. Envoyer les commandes en attente
+        // 1. Send pending orders
         loop {
             match cmd_rx.try_recv() {
                 Ok(cmd) => {
@@ -160,7 +153,7 @@ fn hid_worker(
             }
         }
 
-        // 2. Lire un rapport (timeout court : réactif aux nouvelles commandes)
+        // 2. Read a report (short timeout: responsive to new commands)
         match device.read_timeout(&mut buf, 5) {
             Ok(0) => {}
             Ok(n) => {
@@ -190,14 +183,14 @@ fn make_cmd(code: u8, data: &[(usize, u8)]) -> Vec<u8> {
 fn load_stations(path: &str) -> Result<Vec<Station>, Box<dyn Error>> {
     let content = fs::read_to_string(path)?;
     let stations: BTreeMap<u32, Station> = serde_json::from_str(&content)?;
-    // BTreeMap itère dans l'ordre croissant des clés : "1", "2", ..., "10", ...
+    // BTreeMap iterates in ascending order of the keys: "1", "2", ..., "10", ...
     Ok(stations.into_values().collect())
 }
 
 fn load_services(path: &str) -> Result<Vec<Service>, Box<dyn Error>> {
     let content = fs::read_to_string(path)?;
     let services: BTreeMap<u32, Service> = serde_json::from_str(&content)?;
-    // BTreeMap itère dans l'ordre croissant des clés : "1", "2", ..., "10", ...
+    // BTreeMap iterates in ascending order of the keys: "1", "2", ..., "10", ...
     Ok(services.into_values().collect())
 }
 
@@ -211,19 +204,21 @@ fn extract_text(buffer: &[u8], start: usize, end: usize) -> String {
 // #[derive(Default)]
 struct MyApp {
     // HID interface
-    hid: Option<HidLink>,      // None si le device n'est pas branché
+    hid: Option<HidLink>,      // None if the device is not connected
     status: String,
     rx_count: u64,
     last_report: Vec<u8>,
+
     // Main page
     page: Page,
+    
     // Bottom Panel
     device: String,
     status1: String,
     status2: String,
     status3: String,
     status4: String,
-    // buffer_out: Vec<u8>,
+
     // Central Panel Page Fm Radio
     on_fm: bool,
     ps1: String,
@@ -244,7 +239,6 @@ struct MyApp {
     multipath: u32,
     stereo_blend: i32,
     frequency_offset: i32,
-    // soft_mute: i32,
     high_cut: f32,
     soft_mute_attenuation: i32,
     program_id: String,
@@ -263,7 +257,6 @@ struct MyApp {
     output: String,
     volume: u32,
     stations: Vec<Station>,
-    // station_name: String,
     emphasis: String,
     message: String,
 
@@ -278,7 +271,6 @@ struct MyApp {
     component_id: String,
     eid: String,
     component_label: String,
-    // service: String,
     tune_frequency: u32,
     tune_index: u32,
     current_service: String,
@@ -318,7 +310,6 @@ struct MyApp {
     packet_index: u32,
 
     // Left Panel
-    // submitted: bool,
     show_settings: bool,
     dark_mode: bool,
     selected_page: String,
@@ -339,7 +330,7 @@ struct MyApp {
 impl MyApp {
 // COMMON FUNCTIONS
     fn new(cc: &eframe::CreationContext<'_>) -> Self {
-        let mut app = Self::default();      // charge JSON, état de l'interface...
+        let mut app = Self::default();      // JSON load, interface state...
 
         match Self::connect(&cc.egui_ctx) {
             Ok(link) => {
@@ -362,7 +353,7 @@ impl MyApp {
         thread::spawn(move || hid_worker(device, cmd_rx, resp_tx, ctx));
         Ok(HidLink { cmd_tx, resp_rx })
     }
-    /// Envoie une commande si le device est connecté
+    // Send a command if the device is connected
     fn send(&self, cmd: Vec<u8>) {
         if let Some(h) = &self.hid {
             let _ = h.cmd_tx.send(cmd);
@@ -385,6 +376,7 @@ impl MyApp {
     }
 
 // *** PAGE 1 - FM RADIO ***
+
     fn page1_ui(&mut self, ui: &mut egui::Ui) {
 // TITLE PAGE 1
         ui.vertical_centered(|ui| {
@@ -455,8 +447,6 @@ impl MyApp {
             if ui.button("Seek Down").clicked() {
             let cmd = make_cmd(0x31, &[(2, 0x00), (3, 0x01), (4, 0x00), (5, 0x00), (6, 0x00), (7, 0x00), (8, 0x00), (9, 0x00), (10, 0x00), (11, 0x00), (12, 0x00), (13, 0x00), (14, 0x00), (15, 0x00)]);
             let _ = self.send(cmd);
-            
-            // self.seek_down();
         }
         if ui.button("Tune Down").clicked() {
             self.frequency -= 0.10;
@@ -466,8 +456,6 @@ impl MyApp {
             let freq = (self.frequency * 100.0) as u64;
             let freq1 = (freq & 0xFF) as u8;
             let freq2 = ((freq & 0xFF00) >> 8) as u8 ;
-            // println!("Frequency {:#x}", freq);
-            // println!("Freq: {:#x} {:#x}", freq1, freq2);
             let cmd = make_cmd(0x030, &[(2, 0x00), (3, freq1), (4, freq2), (5, 0x00), (6, 0x00), (7, 0x00), (8, 0x00), (9, 0x00), (10, 0x00), (11, 0x00), (12, 0x00), (13, 0x00), (14, 0x00), (15, 0x00)]);
             let _ = self.send(cmd);
         }
@@ -479,16 +467,12 @@ impl MyApp {
             let freq = (self.frequency * 100.0) as u64;
             let freq1 = (freq & 0xFF) as u8;
             let freq2 = ((freq & 0xFF00) >> 8) as u8 ;
-            // println!("Frequency {:#x}", freq);
-            // println!("Freq: {:#x} {:#x}", freq1, freq2);
             let cmd = make_cmd(0x030, &[(2, 0x00), (3, freq1), (4, freq2), (5, 0x00), (6, 0x00), (7, 0x00), (8, 0x00), (9, 0x00), (10, 0x00), (11, 0x00), (12, 0x00), (13, 0x00), (14, 0x00), (15, 0x00)]);
             let _ = self.send(cmd);
-            // self.tune_up();
         }
         if ui.button("Seek Up").clicked() {
             let cmd = make_cmd(0x31, &[(2, 0x00), (3, 0x03), (4, 0x00), (5, 0x00), (6, 0x00), (7, 0x00), (8, 0x00), (9, 0x00), (10, 0x00), (11, 0x00), (12, 0x00), (13, 0x00), (14, 0x00), (15, 0x00)]);
             let _ = self.send(cmd);
-            // self.seek_up();
         }
         });
 // DATE & TIME
@@ -632,28 +616,11 @@ impl MyApp {
                         .selectable_value(&mut self.emphasis, key.to_string(), label)
                         .changed()
                     {
-                        
-                        println!("De-emphasis: {}", val);
                         let cmd = make_cmd(0x013, &[(2, 0x00), (3, 0x00), (4, 0x39), (5, val), (6, 0x00), (7, 0x00), (8, 0x00), (9, 0x00), (10, 0x00), (11, 0x00), (12, 0x00), (13, 0x00), (14, 0x00), (15, 0x00)]);
                         let _ = self.send(cmd);
                     }
                 }
             });
-        // let mut emphasis_changed = false;
-        // egui::ComboBox::from_label("De-emphasis")
-        //     .selected_text(if self.emphasis.is_empty() {
-        //         "Select De-emphasis"
-        //     } else {
-        //         &self.emphasis
-        //     })
-        //     .show_ui(ui, |ui| {
-        //         ui.selectable_value(&mut self.emphasis, "USA".to_string(), "USA 75 µs");
-        //         ui.selectable_value(&mut self.emphasis, "Europe".to_string(), "Europe 50 µs");
-        //         ui.selectable_value(&mut self.emphasis, "Disabled".to_string(), "Disabled");
-        //     });
-        //     if emphasis_changed {
-
-        //     }
 // THRESHOLD
         ui.add_space(FIELD_MARGIN);
         let mut threshold_changed= false;
@@ -698,8 +665,6 @@ impl MyApp {
                 let freq = (station.channel * 100.0) as u64;
                 let freq1 = (freq & 0xFF) as u8;
                 let freq2 = ((freq & 0xFF00) >> 8) as u8 ;
-                // println!("Frequency {:#x}", freq);
-                // println!("Freq: {:#x} {:#x}", freq1, freq2);
                 let cmd = make_cmd(0x030, &[(2, 0x00), (3, freq1), (4, freq2), (5, 0x00), (6, 0x00), (7, 0x00), (8, 0x00), (9, 0x00), (10, 0x00), (11, 0x00), (12, 0x00), (13, 0x00), (14, 0x00), (15, 0x00)]);
                 let _ = self.send(cmd);
             }
@@ -762,17 +727,11 @@ impl MyApp {
         ui.add(egui::ProgressBar::new((self.frequency_offset as f32).abs() / 100.0).show_percentage().text(format!("Frequency Offset: {frequency_offset_str} BPPM")));
         ui.add(egui::ProgressBar::new((self.soft_mute_attenuation & 0x1F) as f32  / 100.0).show_percentage().text(format!("Soft Mute: {soft_mute_str} db")));
         ui.add(egui::ProgressBar::new(self.high_cut / 1000.0).show_percentage().text(format!("High Cut: {high_cut_str} kHz")));
-// TEST FUNCTION
-        // ui.horizontal(|ui| {
-        //     if ui.button("Test FM Radio").clicked() {
-        //          if let Err(e) = self.test("capture_fm.bin") {
-        //             eprintln!("Erreur de lecture de capture_fm.bin : {e}");
-        //         }
-        //     }
-        // });
+
     }
 
 // *** PAGE 2 DAB+ RADIO ***
+
     fn page2_ui(&mut self, ui: &mut egui::Ui) {
 // TITLE PAGE 
         ui.vertical_centered(|ui| {
@@ -782,7 +741,6 @@ impl MyApp {
             } else {
                 &self.selected_page
             });
-             ui.label("Work in progress");
         });
 // MESSAGE
         ui.add_space(FIELD_MARGIN);
@@ -896,9 +854,6 @@ impl MyApp {
                 let cid10 = ((component_id & 0xFF00) >> 8) as u8;
                 let cid11 = ((component_id & 0xFF0000) >> 16) as u8;
                 let cid12 = ((component_id & 0xFF000000) >> 32) as u8;
-                // println!("Tune Index {}", tune_index);
-                // println!("Service Id: {:#x} {:#x} {:#x} {:#x}", sid5, sid6, sid7, sid8);
-                // println!("Component Id Id: {:#x} {:#x} {:#x} {:#x}", cid9, cid10, cid11, cid12);
                 let cmd = make_cmd(0x081, &[(2, 0x00), (3, tune_index), (4, 0x00), (5, sid5), (6, sid6), (7, sid7), (8, sid8), (9, cid9), (10, cid10), (11, cid11), (12, cid12), (13, 0x00), (14, 0x00), (15, 0x00)]);
                 let _ = self.send(cmd);
             }
@@ -935,15 +890,6 @@ impl MyApp {
         let title_artist_changed= ui.checkbox(&mut self.title_artist, "Artist / Title");
         if title_artist_changed.changed() {
             self.on_title_artist_changed();
-        // ui.add_space(FIELD_MARGIN);
-        // ui.horizontal(|ui| {
-        //     ui.label("Dynamic Label: ");
-        //     let mut dynamic_label_ref: &str = &self.dynamic_label;
-        //     ui.add(
-        //         egui::TextEdit::singleline(&mut dynamic_label_ref)
-        //         .desired_width(800.0),
-        //     );
-        // });
         }
 // MONO/STEREO
         ui.add_space(FIELD_MARGIN);
@@ -1008,150 +954,8 @@ impl MyApp {
         ui.add(egui::ProgressBar::new(self.cnr_dab as f32 / 100.0).show_percentage().text(format!("Multipath: {cnr_dab_str} db")));
         ui.add(egui::ProgressBar::new(self.fic_quality_dab as f32 / 100.0).show_percentage().text(format!("Stereo Blend: {fic_quality_dab_str} %")));
         ui.add_space(FIELD_MARGIN);
-// TEST DAB+ FUNCTIONS
-        // ui.horizontal(|ui| {
-        //     // if ui.button("Test Scan").clicked() {
-        //     //     self.scan();
-        //     // }
-        //     if ui.button("Test List not available").clicked() {
-        //         let buffer_in: Vec<u8> = vec! [0xFF, 0x81, 0x80, 0x00, 0xC0, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x54, 0x53,
-        //                  0x46, 0x20, 0x4A, 0x41, 0x5A, 0x5A, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20,
-        //                  0x00, 0xFF, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
-        //         self.on_read(&buffer_in);
-        //     }
-        //     if ui.button("Test Service Info").clicked() {
-        //         let buffer_in: Vec<u8> = vec! [0xC0, 0x81, 0x80, 0x00, 0xC0, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x54, 0x53,
-        //             0x46, 0x20, 0x4A, 0x41, 0x5A, 0x5A, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20,
-        //             0x00, 0xFF, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
-        //         self.dab_get_service_info(&buffer_in);
-        //     }
-        //     if ui.button("Test Date/Time").clicked() {
-        //         let buffer_in: Vec<u8> = vec! [0xBC, 0x81, 0x80, 0x00, 0xC0, 0x00, 0x00, 0x00, 0xE7, 0x07, 0x05, 0x0E, 0x0A, 0x04, 0x25,
-        //             0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-        //             0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
-        //         self.dab_get_time(&buffer_in);
-        //     }
-        //     if ui.button("Test Audio Info").clicked() {
-        //         let buffer_in: Vec<u8> = vec![0xBD, 0x81, 0x80, 0x00, 0xC0, 0x00, 0x00, 0x00, 0x58, 0x00, 0x80, 0xBB, 0x26, 0x00,
-        //             0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-        //             0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
-        //         self.on_read(&buffer_in);
-        //     }
-        // });
-        // ui.horizontal(|ui| {
-        //     if ui.button("Test Get Digital Service").clicked() {
-        //         let buffer_in: Vec<u8> = vec! [0x84, 0x81, 0x80, 0x00, 0xC0, 0x00, 0x00, 0x20, 0x01, 0x00, 0x03, 0x80, 0x23, 0xF2,
-        //                      0x00, 0x00, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x2F, 0x00, 0x00, 0x00, 0x00, 0x00,
-        //                      0x00, 0x00, 0x4C, 0x45, 0x41, 0x4E, 0x20, 0x4F, 0x4E, 0x20, 0x4D, 0x45];
-        //         self.on_read(&buffer_in);
-        //         let buffer_in: Vec<u8> = vec! [0x84, 0x81, 0x80, 0x00, 0xC0, 0x00, 0x01, 0x20, 0x20, 0x2D, 0x20, 0x54, 0x48, 0x4F,
-        //                      0x4D, 0x41, 0x53, 0x20, 0x45, 0x4E, 0x48, 0x43, 0x4F, 0x20, 0x2F, 0x20, 0x53, 0x54,
-        //                      0x45, 0x50, 0x48, 0x41, 0x4E, 0x45, 0x20, 0x4B, 0x45, 0x52, 0x45, 0x43];
-        //         self.on_read(&buffer_in);
-        //         let buffer_in: Vec<u8> = vec! [0x84, 0x81, 0x80, 0x00, 0xC0, 0x00, 0x02, 0x03, 0x4B, 0x49, 0x00, 0x54, 0x48, 0x4F,
-        //                      0x4D, 0x41, 0x53, 0x20, 0x45, 0x4E, 0x48, 0x43, 0x4F, 0x20, 0x2F, 0x20, 0x53, 0x54,
-        //                      0x45, 0x50, 0x48, 0x41, 0x4E, 0x45, 0x20, 0x4B, 0x45, 0x52, 0x45, 0x43];
-        //         self.on_read(&buffer_in);
-        //         let buffer_in: Vec<u8> = vec! [0x84, 0x81, 0x80, 0x00, 0xC0, 0x00, 0x00, 0x1E, 0x01, 0x00, 0x03, 0x80, 0x23, 0xF2,
-        //                      0x00, 0x00, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x0A, 0x00, 0x00, 0x00, 0x00, 0x00,
-        //                      0x12, 0x00, 0x05, 0x01, 0x00, 0x09, 0x04, 0x0D, 0x1E, 0x00, 0x00, 0x00];
-        //         self.on_read(&buffer_in);
-
-        //     }
-
-        //     if ui.button("Ensemble Show").clicked() {
-        //         self.tuning_for_new_ensemble();
-        //     }
-
-        //     if ui.button("Part Info").clicked() {
-        //         let buffer_in: Vec<u8> = vec![
-        //             0x08, 0x80, 0x80, 0x00, 0xC0, 0x00, 0x00, 0x00, 0x00, 0x00, 
-        //             0x00, 0x00, 0x4C, 0x12, 0x00, 0x00, 0x00, 0x00, 0x4C, 0x12, 
-        //             0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x50, 0x49, 0x43, 
-        //             0x31, 0x38, 0x4C, 0x46, 0x32, 0x35, 0x4B, 0x35, 0x30, 0x00];
-        //         self.on_read(&buffer_in);
-        //         let buffer_in: Vec<u8> = vec![
-        //             0x09, 0x80, 0x80, 0x00, 0xC0, 0x00, 0x00, 0x00, 0x02, 0xFF, 
-        //             0x44, 0x41, 0x42, 0x20, 0x53, 0x48, 0x49, 0x45, 0x4C, 0x44, 
-        //             0x20, 0x4F, 0x6C, 0x65, 0x64, 0x20, 0x53, 0x48, 0x31, 0x31, 
-        //             0x30, 0x36, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20];
-        //         self.on_read(&buffer_in);
-        //         let buffer_in: Vec<u8> = vec![
-        //             0x12, 0x80, 0x80, 0x00, 0xC0, 0x00, 0x00, 0x00, 0x06, 0x00, 
-        //             0x0A, 0x00, 0x85, 0x3D, 0x00, 0x00, 0x01, 0x01, 0x00, 0x00, 
-        //             0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 
-        //             0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
-        //         self.on_read(&buffer_in);
-        //         let buffer_in: Vec<u8> = vec![
-        //             0xF0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 
-        //             0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 
-        //             0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 
-        //             0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
-        //         self.on_read(&buffer_in);
-        //         let buffer_in: Vec<u8> = vec![
-        //             0xB2, 0x81, 0x80, 0x00, 0xC0, 0x00, 0x00, 0x00, 0x04, 0x05, 
-        //             0x3C, 0x09, 0x64, 0x13, 0x00, 0x00, 0x70, 0x41, 0x03, 0x00, 
-        //             0x17, 0xFF, 0x1F, 0x00, 0x42, 0x00, 0x0A, 0x00, 0x00, 0x00, 
-        //             0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
-        //         self.on_read(&buffer_in);
-        //         let buffer_in: Vec<u8> = vec![
-        //             0xBC, 0x81, 0x80, 0x00, 0xC0, 0x00, 0x00, 0x00, 0xEA, 0x07, 
-        //             0x0C, 0x06, 0x14, 0x2F, 0x14, 0x00, 0x00, 0x00, 0x00, 0x00, 
-        //             0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 
-        //             0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
-        //         self.on_read(&buffer_in);
-        //         let buffer_in: Vec<u8> = vec![
-        //             0xBD, 0x81, 0x80, 0x00, 0xC0, 0x00, 0x00, 0x00, 0x58, 0x00, 
-        //             0x80, 0xBB, 0x26, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 
-        //             0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 
-        //             0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
-        //         self.on_read(&buffer_in);
-        //         let buffer_in: Vec<u8> = vec![
-        //             0xC0, 0x81, 0x80, 0x00, 0xC0, 0x00, 0x00, 0x00, 0x00, 0x01, 
-        //             0x00, 0x00, 0x46, 0x52, 0x41, 0x4E, 0x43, 0x45, 0x20, 0x49, 
-        //             0x4E, 0x54, 0x45, 0x52, 0x20, 0x20, 0x20, 0x20, 0xF0, 0x01, 
-        //             0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
-        //         self.on_read(&buffer_in);
-        //         let buffer_in: Vec<u8> = vec![
-        //             0xB2, 0x81, 0x80, 0x00, 0xC0, 0x00, 0x00, 0x00, 0x04, 0x05, 
-        //             0x3C, 0x0A, 0x64, 0x13, 0x00, 0x00, 0x70, 0x41, 0x03, 0x00, 
-        //             0x17, 0x00, 0x1F, 0x00, 0x42, 0x00, 0x0A, 0x00, 0x00, 0x00, 
-        //             0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
-        //         self.on_read(&buffer_in);
-        //         let buffer_in: Vec<u8> = vec![
-        //             0xBC, 0x81, 0x80, 0x00, 0xC0, 0x00, 0x00, 0x00, 0xEA, 0x07, 
-        //             0x0C, 0x06, 0x14, 0x2F, 0x16, 0x00, 0x00, 0x00, 0x00, 0x00, 
-        //             0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 
-        //             0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
-        //         self.on_read(&buffer_in);
-        //         let buffer_in: Vec<u8> = vec![
-        //             0xBD, 0x81, 0x80, 0x00, 0xC0, 0x00, 0x00, 0x00, 0x58, 0x00, 
-        //             0x80, 0xBB, 0x26, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 
-        //             0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 
-        //             0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
-        //         self.on_read(&buffer_in);
-        //     }
-        //     if ui.button("Test").clicked() {
-        //         // self.test();
-        //         if let Err(e) = self.test("capture_dab.bin") {
-        //             eprintln!("Erreur de lecture de capture.bin : {e}");
-        //         }
-        //     }
-        //     if ui.button("Test Open DAB").clicked() {
-        //         // self.open_dab();
-        //         println!("On DAB+");
-        //         // if let Err(e) = self.test("capture_dab_scan.bin") {
-        //         //     eprintln!("Erreur de lecture de capture.bin : {e}");
-        //         // }
-        //         let cmd = make_cmd(0x01, &[(2, 0x02), (5, 0x09), (6, 0xF2)]);
-        //         let _ = self.send(cmd);
-
-        //         let cmd = make_cmd(0x081, &[(2, 0x00), (3, 23), (4, 0x00), (5, 0x01), (6, 0xF2), (7, 0x00), (8, 0x00), (9, 0x08), (10, 0x00), (11, 0xFE), (12, 0x01), (13, 0x00), (14, 0x00), (15, 0x00)]);
-        //         let _ = self.send(cmd);
 
 
-        //     }
-        // });
     }
 // *** COMMON FUNCTIONS ***
     fn setup_theme(&self, ctx: &egui::Context) {
@@ -1162,41 +966,6 @@ impl MyApp {
             ctx.set_visuals(egui::Visuals::light());
         }
     }
-// READING TEST FILES
-    // fn test(&mut self, my_file: &str) -> std::io::Result<()> {
-
-    //     let file = File::open(my_file)?;
-    //     let mut reader = BufReader::new(file);
-
-    //     let mut buf = [0u8; REPORT_SIZE];
-    //     let mut count: u64 = 0;
-
-    //     loop {
-    //         match reader.read_exact(&mut buf) {
-    //             Ok(()) => {
-    //                 count += 1;
-    //                 // Traitement d'un rapport : ici, simple affichage des 16 premiers octets
-    //                 // if count <= 16 {
-    //                 //     println!("#{count} : {:02X?}", &buf[..40]);
-    //                 // }
-    //                 if count <= 1000 {
-    //                 // let hex_bytes: Vec<String> = buf[..40]
-    //                 //     .iter()
-    //                 //     .map(|b| format!("0x{:02X}", b))
-    //                 //     .collect();
-    //                 // println!("#{count} : [{}]", hex_bytes.join(", "));
-    //                 self.on_read(&buf);
-    // }
-    //             }
-    //             // Fin de fichier : soit propre, soit dernier bloc incomplet
-    //             Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => break,
-    //             Err(e) => return Err(e),
-    //         }
-    //     }
-
-    //     println!("{count} rapports lus");
-    //     Ok(())
-    // }
 
 // *** FM RADIO FUNCTIONS ***
     fn save_services(& self, services: &[Service]) -> Result<(), Box<dyn std::error::Error>> {
@@ -1220,41 +989,31 @@ impl MyApp {
     fn fm_rsq_status(&mut self, buffer: &[u8]) {
         let channel = (f32::from(buffer[11]) * 256.0 + f32::from(buffer[10])) / 100.0;
         self.frequency = channel;
-
         let offset = i32:: from(buffer[12]);
         if offset < 128 {
             self.frequency_offset = offset;
         } else {
             self.frequency_offset =  offset - 256;
-            // println!("Offset: {}", offset);
         }
-
         let rssi_b = i32::from(buffer[13]);
         if  rssi_b < 128 {
             self.rssi = rssi_b;
         } else {
             self.rssi = rssi_b - 256;
         }
-
         let snr_b = i32::from(buffer[14]);
         if  snr_b < 128 {
             self.snr = snr_b;
         } else {
             self.snr = snr_b - 256;
         }
-
         self.multipath = u32::from(buffer[15]);
-
-
     }
 
     fn fm_acf_status(&mut self, buffer: &[u8]) {
         self.soft_mute_attenuation = i32::from(buffer[10]);
         self.high_cut =  f32::from(buffer[11]);
-        // println!("High Cut: {}", self.high_cut);
         self.stereo_blend = i32::from(buffer[12]);
-        // println!("Stereo blend: {}", self.stereo_blend);
-
     }
 
     fn fm_rds_status(&mut self, buffer: &[u8]) {
@@ -1341,7 +1100,6 @@ impl MyApp {
                 _ => ()
             }
             self.program_service = format!("{}{}{}{}", self.ps1, self.ps2, self.ps3, self.ps4);
-            // println!("Program service: {}", self.program_service)
 
         }
         if group_type == 0x20 {
@@ -1443,15 +1201,10 @@ impl MyApp {
 
         if group_type == 0x40 {
             let mut hour  = f32::from(rdsd_h & 0xF0) / 16.0 + f32::from(rdsc_l & 0x01) * 16.0;
-            // println!("hour: {}", hour);
             let mut minute  = f32::from(rdsd_l & 0xC0) / 64.0 + f32::from(rdsd_h & 0x0F) * 4.0;
-            // println!("minute f32: {}", minute);
             let local_time = f32::from(rdsd_l & 0x20);
-            // println!("local time: {}", local_time);
             let local_time_offset = f32::from(rdsd_l & 0x1F) * 30.0;
-            // println!("local time offset: {}", local_time_offset);
             let minute_temp = (hour * 60.0) + minute;
-            // println!("minute temp: {}", minute_temp);
 
             if local_time == 0.0 {
                 hour = ((minute_temp + local_time_offset) / 60.0).trunc();
@@ -1459,21 +1212,17 @@ impl MyApp {
                 if hour >= 24.0 {
                     hour -= 24.0;
                 }
-                // println!("minute 0.0: {}", minute);
             } else {
                 hour = ((minute_temp - local_time_offset) / 60.0).trunc();
                 minute = (minute_temp - local_time_offset) - (hour * 60.0);
                 if hour < 0.0 {
                     hour += 24.0;
                 }
-                // println!("minute !0.0: {}", minute);
             }
 
             self.time = format!("{:02}:{:02}:00 ", hour as u32, minute as u32);
-            // println!("Minute: {}", minute);
             println!("Time: {}", self.time);
 
-            // let mjd: i32 = ((((i32::from)rdsd_h * 256) + (i32::from(rdsd_l & 0xFE)) / 2) + (i32::from(rdsd_l & 0x03) * 32768);
             let mjd = (i32::from(rdsc_h) * 256 + i32::from(rdsc_l & 0xFE)) / 2  + i32::from(rdsb_l & 0x03) * 32768;
             self.date = self.date_fn(mjd);
 
@@ -1481,32 +1230,6 @@ impl MyApp {
 
     }
 
-    // fn seek_down(&mut self) {
-    //     self.message = "Seek Down clicked".to_owned();
-    // }
-    // fn seek_up(&mut self) {
-    //     self.message = "Seek Up clicked".to_owned();
-    // }
-    // fn tune_down(&mut self) {
-    //     self.message = "Tune Down clicked".to_owned();
-    // }
-    // fn tune_up(&mut self) {
-    //     self.message = "Tune Up clicked".to_owned();
-    // }
-    // fn on_mono_changed(&mut self) {
-    //     self.message = if self.mono {
-    //         "Stereo".to_owned()
-    //     } else {
-    //         "Mono".to_owned()
-    //     };
-    // }
-    // fn on_mute_changed(&mut self) {
-    //     self.message = if self.mute {
-    //         "Mute".to_owned()
-    //     } else {
-    //         "Sound".to_owned()
-    //     };
-    // }
     fn date_fn(&self, mjd: i32) -> String {
         let week = vec!["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
             let k: i32;
@@ -1530,47 +1253,9 @@ impl MyApp {
             let date_str = format!("{} {:02}/{:02}/{:04}", day_str, (day as u32).to_string(), (month as u32).to_string(), (year as u32).to_string());
             return date_str;
     }
-    
-    
-    
-    // *** DAB RADIO FUNCTIONS ***
-    // fn open_dab(&mut self) {
-    //     let cmd = make_cmd(0x01, &[(2, 0x02), (5, 0x09), (6, 0xF2)]);
-    //     let _ = self.send(cmd);
-    //     let cmd = make_cmd(0x081, &[(2, 0x00), (3, 23), (4, 0x00), (5, 0x01), (6, 0xF2), (7, 0x00), (8, 0x00), (9, 0x08), (10, 0x00), (11, 0xFE), (12, 0x01), (13, 0x00), (14, 0x00), (15, 0x00)]);
-    //     let _ = self.send(cmd);
-    //     // self.buffer_out[1] = 0x01;
-    //     // self.buffer_out[2] = 0x02;
-    //     // self.buffer_out[5] = 0x09;
-    //     // self.buffer_out[6] = 0xF2;
-    //     // self.hid_to_send(&self.buffer_out);
-    //     // self.read_device(); // loop
-    // }
 
-    // fn scan(&mut self) {
-    //     self.message_dab = "Scan clicked".to_owned();
-    //     self.scan_loading = true;
-    //     self.scan_command = true;
-    //     if let Err(e) = self.test("capture_dab.bin") {
-    //         eprintln!("Erreur de lecture de capture.bin : {e}");
-    //     }
-    // }
 
-    // fn on_mono_dab_changed(&mut self) {
-    //     self.message_dab = if self.mono_dab {
-    //         "Stereo".to_owned()
-    //     } else {
-    //         "Mono".to_owned()
-    //     };
-    // }
-
-    // fn on_mute_dab_changed(&mut self) {
-    //     self.message_dab = if self.mute_dab {
-    //         "Mute".to_owned()
-    //     } else {
-    //         "Sound".to_owned()
-    //     };
-    // }
+// *** DAB RADIO FUNCTIONS ***
 
     fn on_title_artist_changed(&mut self) {
         if self.title_artist {
@@ -1669,21 +1354,15 @@ impl MyApp {
         self.new_services.push(new_service);
         if self.scan_command {
             self.nb_service_dab += 1;
-            // println!("Nb service: {}", self.nb_service_dab);
             let index: usize = self.tune_index as usize;
             self.rows_scan[index].nb_services = self.nb_service_dab;
             self.total_services += 1;
-            // println!("Nb total service: {}", self.total_services);
         }
     }
 
     fn dab_digigrad_status(&mut self, buffer: &[u8]) {
         self.tune_frequency = u32::from(buffer[19]) * 0x1000000 + u32::from(buffer[18]) * 0x10000 + u32::from(buffer[17]) * 0x100 + u32::from(buffer[16]);
         self.tune_index = u32::from(buffer[20]);
-        // let freq: String = format!("{} {} {} {}",buffer[19], buffer[18], buffer[17], buffer[16] );
-        // println!("{}", freq);
-        // println!("Tune Frequency: {}", self.tune_frequency);
-        // println!("Tune Index: {}", self.tune_index);
         if u32::from(buffer[27]) != self.jack_status {
             self.jack_status = u32::from(buffer[27]);
             match self.jack_status {
@@ -1711,11 +1390,7 @@ impl MyApp {
         self.fic_quality_dab = u32::from(buffer[12]);
         self.nb_service_dab = 0;
 
-        // let command = u32::from(self.buffer_out[1]);
-        // if command == 0x40 {
         if self.scan_command {
-            println!("Scanning");
-            // let index = self.tune_index.trim().parse::<u32>().unwrap_or(0);
             let scan_element: Scan = Scan {
                 tune_index: self.tune_index,
                 frequency: self.tune_frequency,
@@ -1724,10 +1399,7 @@ impl MyApp {
                 nb_services: self.nb_service_dab,
             };
             self.rows_scan.push(scan_element);
-            // self.scan_progress = f32::from(self.tune_index);
             self.scan_progress = (self.tune_index as f32) * 2.5;
-            // println!("Tune Frequency: {}", self.tune_frequency);
-            // println!("Tune Index: {}", self.tune_index);
             self.scanning = format!("Scanning: {} Mhz", self.tune_frequency);
             if self.tune_index == 39 {
                 self.scanning = format!("Scanning complete");
@@ -1746,7 +1418,6 @@ impl MyApp {
 
     fn ensemble_info(&mut self, buffer: &[u8]) {
         self.eid = format!("0x{:02X}{:02X}",buffer[8] , buffer[8]);
-        // self.component_label = buffer[10..25].iter().map(|&b| b as char).collect();
         self.component_label = extract_text(&buffer, 10, 25).trim_end().to_string();
 
     }
@@ -1808,37 +1479,6 @@ impl MyApp {
         data.iter().map(|&b| DLS_ASCII[b as usize] as char).collect()
     }
 
-    // fn dab_check_service_list(&mut self) {
-    //     let buffer_in: Vec<u8> = vec! [0xFF, 0x81, 0x80, 0x00, 0xC0, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x54, 0x53,
-    //                      0x46, 0x20, 0x4A, 0x41, 0x5A, 0x5A, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20,
-    //                      0x00, 0xFF, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
-    //     // Message "DAB ERROR" "Service List is not available !!!" "Check your antenna or start a new scan."
-    //     if buffer_in[0] == 0xff {
-    //         self.service_list_not_available = true;
-
-    //     }
-    // }
-
-    // fn dab_loading_picture(&mut self) {
-
-    // }
-
-    // fn load_image(&mut self, ctx: &egui::Context) {
-    //     match image::load_from_memory(&self.image_bytes) {
-    //         Ok(img) => {
-    //             let rgba = img.to_rgba8();
-    //             let taille = [rgba.width() as usize, rgba.height() as usize];
-    //             let color_image =
-    //                 egui::ColorImage::from_rgba_unmultiplied(taille, rgba.as_raw());
-    //             self.texture =
-    //                 Some(ctx.load_texture("my_image", color_image, Default::default()));
-    //             self.image_bytes.clear();
-    //             std::fs::write("received_image.jpg", b"").unwrap();
-    //         }
-    //         Err(e) => eprintln!("Decoding impossible : {e}"),
-    //     }
-    // }
-
     fn load_image(&mut self, ctx: &egui::Context) {
     match image::load_from_memory(&self.image_bytes) {
         Ok(img) => {
@@ -1856,7 +1496,6 @@ impl MyApp {
             );
         }
     }
-    // Dans tous les cas, on repart d'un buffer vide
     self.image_bytes.clear();
 }
 
@@ -1872,24 +1511,20 @@ impl MyApp {
                         0x00 => {
                             self.dynamic_label = String::from("");
                             if self.dls_length > 9 {
-                                // self.dynamic_label = buffer[30..40].iter().map(|&b| b as char).collect();
                                 self.dynamic_label = extract_text(&buffer, 30, 40).trim_end().to_string();
                                 self.dls_length = self.dls_length - 10;
                             } else {
                                 let length: usize = (self.dls_length as usize) + 30 ;
-                                // self.dynamic_label = buffer[30..length].iter().map(|&b| b as char).collect();
                                 self.dynamic_label = extract_text(&buffer, 30, length).trim_end().to_string();
                             }
                         },
                         0x80 => {
                             self.dynamic_label = String::from("");
                             if self.dls_length > 9 {
-                                // self.dynamic_label = buffer[30..40].iter().map(|&b| b as char).collect();
                                 self.dynamic_label = extract_text(&buffer, 30, 40).trim_end().to_string();
                                 self.dls_length = self.dls_length - 10;
                             } else {
                                 let length: usize = (self.dls_length as usize) + 30;
-                                // self.dynamic_label = buffer[30..length].iter().map(|&b| b as char).collect();
                                 self.dynamic_label = extract_text(&buffer, 30, length).trim_end().to_string();
                             }
                         },
@@ -1942,15 +1577,10 @@ impl MyApp {
                             self.picture_name = String::from("");
                         },
                         0x74 => {
-                            // let result = String::from("");
-                            // let result: Vec<u8> = Vec::new();
-                            // let mut result: Vec<u8> = Vec::with_capacity(1024);
-                            // self.image_bytes.clear();
                             self.index_image = 0;
                             if self.image_start {
                                 self.index_image = u32::from(buffer[31]) + 1;
                                 for it in 37..40 {
-                                    // result.push(buffer[it]);
                                     self.image_bytes.push(buffer[it]);
                                 }
                                 self.sls_length -= 3;
@@ -1969,26 +1599,22 @@ impl MyApp {
                         match self.dls_type {
                             0x00 => {
                                 if self.dls_length > 32 {
-                                    // let suffix: String = buffer[8..40].iter().map(|&b| b as char).collect();
                                     let suffix = extract_text(&buffer, 8, 40).trim_end().to_string();
                                     self.dynamic_label.push_str(&suffix);
                                     self.dls_length -= 32;
                                 } else {
                                     let length: usize = (self.dls_length + 8) as usize;
-                                    // let suffix: String = buffer[8..length].iter().map(|&b| b as char).collect();
                                     let suffix = extract_text(&buffer, 8, length).trim_end().to_string();
                                     self.dynamic_label.push_str(&suffix);
                                 }
                             },
                             0x80 => {
                                 if self.dls_length > 32 {
-                                    // let suffix: String = buffer[8..40].iter().map(|&b| b as char).collect();
                                     let suffix = extract_text(&buffer, 8, 40).trim_end().to_string();
                                     self.dynamic_label.push_str(&suffix);
                                     self.dls_length -= 32;
                                 } else {
                                     let length: usize = (self.dls_length + 8) as usize;
-                                    // let suffix: String = buffer[8..length].iter().map(|&b| b as char).collect();
                                     let suffix = extract_text(&buffer, 8, length).trim_end().to_string();
                                     self.dynamic_label.push_str(&suffix);
                                 }
@@ -2001,13 +1627,9 @@ impl MyApp {
                     if self.pay_load_length > 2 {
                         match self.mot_sls_type {
                             0x73 => {
-                                // self.picture_name = buffer[20..28].iter().map(|&b| b as char).collect();
                                 self.picture_name = extract_text(&buffer, 20, 28).trim_end().to_string();
                                 if self.picture_name != "" {
-                                    // self.dab_loading_picture().
-                                    // ("Picture name: {}", self.picture_name);
                                     self.image_start = false;
-                                    // self.debug_bytes();
                                     std::fs::write("received_image.jpg", &self.image_bytes).unwrap();
 
                                     self.new_image_ready = true;
@@ -2016,19 +1638,14 @@ impl MyApp {
                             },
                             0x74 => {
                                 if self.image_start {
-                                    // let mut result: Vec<u8> = Vec::with_capacity(1024);
-                                    // self.image_bytes.clear();
-                                    // std::fs::write("recu.jpg", b"").unwrap();
                                     if self.sls_length > 32 {
                                         for it in 8..40 {
-                                            // result.push(buffer[it]);
                                             self.image_bytes.push(buffer[it]);
                                         }
                                         self.sls_length -= 32;
                                     } else {
                                         let length: usize = self.sls_length as usize + 8;
                                         for it in 8..length {
-                                            // result.push(buffer[it]);
                                             self.image_bytes.push(buffer[it]);
                                         }
                                     }
@@ -2043,23 +1660,7 @@ impl MyApp {
         }
     }
 
-    // fn soft_labels_artist_title(&mut self) {
-    //     if let Some((left, right)) = self.dynamic_label.split_once(" - ") {
-    //         self.title = left.to_string();
-    //         self.artist = right.to_string();
-    //     }
-    //     }
 
-    // fn debug_bytes(&mut self) {
-    //     let n = self.image_bytes.len();
-    //     println!("Taille du vecteur : {n} octets");
-
-    //     let debut = &self.image_bytes[..n.min(32)];
-    //     let fin = &self.image_bytes[n.saturating_sub(16)..];
-
-    //     println!("Début : {}", debut.iter().map(|b| format!("{b:02X}")).collect::<Vec<_>>().join(" "));
-    //     println!("Fin   : {}", fin.iter().map(|b| format!("{b:02X}")).collect::<Vec<_>>().join(" "));
-    // }
 
 }
 
@@ -2084,10 +1685,7 @@ impl Default for MyApp {
             status: "No connected".into(),
             rx_count: 0,
             last_report: Vec::new(),
-            // buffer_out: vec![0; 40],
             stations,
-            // station_name: String::new(),
-            // preset_name:  String::from(""),
             services,
             selected_service: None,
             service_name: String::new(),
@@ -2127,7 +1725,6 @@ impl Default for MyApp {
             multipath: 0,
             stereo_blend: 0,
             frequency_offset: 0,
-            // soft_mute: 0,
             high_cut: 0.0,
             soft_mute_attenuation: 0,
             mono_fm: false,
@@ -2143,7 +1740,6 @@ impl Default for MyApp {
             on_dab: false,
             new_services: Vec::with_capacity(60),
             service_list_not_available: false,
-            // service: String::from(""),
             tune_frequency: 0,
             tune_index: 0,
             component_label: String::from(""),
@@ -2184,7 +1780,6 @@ impl Default for MyApp {
             mot_sls_type:0,
             sls_length: 0,
             packet_index: 0,
-            // submitted: true,
             scan_loading: false,
             // Scan
             rows_scan: Vec::with_capacity(NB_ROW),
@@ -2353,7 +1948,6 @@ impl eframe::App for MyApp {
                     self.rows_scan.clear();
                     self.scan_loading = false;
                     self.scan_command = false;
-                    // ui.label("Scan closed");
                 }
                 if ui.button("Save Services List and Close Scan").clicked() {
                     if let Err(e) = self.save_services(&self.new_services) {
@@ -2403,7 +1997,6 @@ impl eframe::App for MyApp {
 
 impl MyApp {
     fn handle_report(&mut self, resp: &[u8]) {
-        // Reprenez ici la fonction qui traitait votre buffer IN simulé.
         self.last_report = resp.to_vec();
     }
 }
@@ -2417,16 +2010,15 @@ impl Drop for MyApp {
 }
 
 fn main() -> Result<(), eframe::Error> {
-
-    // Icône embarquée dans l'exécutable (PNG, idéalement 256x256)
+    // Icon embedded in the executable (PNG, ideally 256x256)
     let icon = eframe::icon_data::from_png_bytes(include_bytes!("assets/dab_red.png"))
         .expect("Invalid PNG icon");
 
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_title("My Radio FM and DAB+")      // titre de la fenêtre
-            .with_icon(icon)                // icône de la fenêtre
-            .with_app_id("my-application") // utile sous Linux/Wayland
+            .with_title("My Radio FM and DAB+") 
+            .with_icon(icon)
+            .with_app_id("my-application") // Useful on Linux/Wayland
             .with_inner_size([900.0, 900.0]),
         ..Default::default()
     };
@@ -2436,7 +2028,6 @@ fn main() -> Result<(), eframe::Error> {
         options,
         Box::new(|cc| {
             egui_extras::install_image_loaders(&cc.egui_ctx);
-            // Ok(Box::new(MyApp::default()))
             Ok(Box::new(MyApp::new(cc)))
         }),
     )
