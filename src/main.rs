@@ -100,7 +100,7 @@ struct HidLink {
 }
 
 #[derive(Debug, Deserialize)]
-struct Preset {
+struct Station {
     id: u32,
     channel: f32,
     enable: bool,
@@ -187,11 +187,11 @@ fn make_cmd(code: u8, data: &[(usize, u8)]) -> Vec<u8> {
     cmd
 }
 
-fn load_items(path: &str) -> Result<Vec<Preset>, Box<dyn Error>> {
-    let content = fs::read_to_string(path)?;
-    let stations: Vec<Preset> = serde_json::from_str(&content)?;
-    Ok(stations)
-}
+// fn load_items(path: &str) -> Result<Vec<Preset>, Box<dyn Error>> {
+//     let content = fs::read_to_string(path)?;
+//     let stations: Vec<Preset> = serde_json::from_str(&content)?;
+//     Ok(stations)
+// }
 
 // fn load_services(path: &str) -> Result<Vec<Service>, Box<dyn Error>> {
 //     let content = fs::read_to_string(path)?;
@@ -199,12 +199,28 @@ fn load_items(path: &str) -> Result<Vec<Preset>, Box<dyn Error>> {
 //     Ok(services)
 // }
 
+fn load_stations(path: &str) -> Result<Vec<Station>, Box<dyn Error>> {
+    let content = fs::read_to_string(path)?;
+    let stations: BTreeMap<u32, Station> = serde_json::from_str(&content)?;
+    // BTreeMap itère dans l'ordre croissant des clés : "1", "2", ..., "10", ...
+    Ok(stations.into_values().collect())
+}
+
 fn load_services(path: &str) -> Result<Vec<Service>, Box<dyn Error>> {
     let content = fs::read_to_string(path)?;
-    let map: BTreeMap<u32, Service> = serde_json::from_str(&content)?;
+    let services: BTreeMap<u32, Service> = serde_json::from_str(&content)?;
     // BTreeMap itère dans l'ordre croissant des clés : "1", "2", ..., "10", ...
-    Ok(map.into_values().collect())
+    Ok(services.into_values().collect())
 }
+
+// fn convert_str_to_hex(s: String) -> u64 {
+//     let clean = s.trim();
+//     let hex_clean = clean
+//         .strip_prefix("0x")
+//         .or_else(|| clean.strip_prefix("0X"))
+//         .unwrap_or(clean);
+    
+// }
 
 // let presets = load_items("stations.json");
 
@@ -223,13 +239,15 @@ struct MyApp {
     status2: String,
     status3: String,
     status4: String,
-    buffer_out: Vec<u8>,
-    // Central Panel Page FmRadio
+    // buffer_out: Vec<u8>,
+    // Central Panel Page Fm Radio
+    on_fm: bool,
     ps1: String,
     ps2: String,
     ps3: String,
     ps4: String,
     program_service: String,
+    selected_station: Option<usize>,
     frequency: f32,
     rta: Vec<String>,
     rtb: Vec<String>,
@@ -256,18 +274,20 @@ struct MyApp {
     tp: bool,
     ms: bool,
     threshold: u8,
-    mono: bool,
-    mute: bool,
+    mono_fm: bool,
+    mute_fm: bool,
     output: String,
     volume: u32,
-    presets: Vec<Preset>,
-    preset_name: String,
+    stations: Vec<Station>,
+    // station_name: String,
     emphasis: String,
     message: String,
 
     // Central Panel Page DabRadio
+    on_dab: bool,
     service_list_not_available: bool,
     services: Vec<Service>,
+    selected_service: Option<usize>,
     new_services: Vec<Service>,
     service_name: String,
     service_id: String,
@@ -303,7 +323,7 @@ struct MyApp {
     index_image: u32,
     picture_name: String,
     texture: Option<egui::TextureHandle>,
-    chemin_image: String,
+    path_image: String,
     dls_type: u32,
     dls_length: u32,
     dynamic_label: String,
@@ -333,7 +353,7 @@ struct MyApp {
 }
 
 impl MyApp {
-
+// COMMON FUNCTIONS
     fn new(cc: &eframe::CreationContext<'_>) -> Self {
         let mut app = Self::default();      // charge JSON, état de l'interface...
 
@@ -352,16 +372,12 @@ impl MyApp {
     fn connect(ctx: &egui::Context) -> Result<HidLink, Box<dyn std::error::Error>> {
         let api = HidApi::new()?;
         let device = api.open(VID, PID)?;
-
         let (cmd_tx, cmd_rx) = mpsc::channel::<Vec<u8>>();
         let (resp_tx, resp_rx) = mpsc::channel::<Vec<u8>>();
-
         let ctx = ctx.clone();
         thread::spawn(move || hid_worker(device, cmd_rx, resp_tx, ctx));
-
         Ok(HidLink { cmd_tx, resp_rx })
     }
-
     /// Envoie une commande si le device est connecté
     fn send(&self, cmd: Vec<u8>) {
         if let Some(h) = &self.hid {
@@ -369,7 +385,23 @@ impl MyApp {
         }
     }
 
+    fn show_text(&mut self, ui: &mut egui::Ui, text: String, condition: bool) {
+        let (text_color, background_color) = if condition {
+            (Color32::GREEN, Color32::from_rgb(222, 255, 200))
+        } else {
+            (Color32::RED, Color32::from_rgb(255, 200, 210))
+        };
+        let mut text_ref: &str = &text;
+        ui.add(
+                egui::TextEdit::singleline(&mut text_ref)
+                .desired_width(200.0)
+                .text_color(text_color)
+                .background_color(background_color)
+                );
+    }
+// *** PAGE 1 - FM RADIO ***
     fn page1_ui(&mut self, ui: &mut egui::Ui) {
+// TITLE PAGE 1
         ui.vertical_centered(|ui| {
             ui.add_space(20.0);
             ui.heading(if self.selected_page.trim().is_empty() {
@@ -380,8 +412,7 @@ impl MyApp {
         });
         ui.add_space(20.0);
 
-        // let date: String = self.date(60136);
-        // let time = "15:16";
+// MESSAGE
         ui.add_space(FIELD_MARGIN);
         let mut message_ref: &str = &self.message;
         ui.horizontal(|ui|{
@@ -391,22 +422,92 @@ impl MyApp {
                 .desired_width(200.0),
                 );
         });
-
+// ON & OFF FM RADIO
+        ui.add_space(FIELD_MARGIN);
+        ui.horizontal(|ui| {
+            if ui.button("On FM Radio").clicked() {
+                println!("On FM Radio");
+                if self.on_fm == false {
+                    self.on_fm = true;
+                    let cmd = make_cmd(0x01, &[(2, 0x01), (3, 0x00), (4, 0x23), (5, 0x01), (6, 0x00), (7, 0x00), (8, 0x00), (9, 0x00), (10, 0x00), (11, 0x00), (12, 0x00), (13, 0x63), (14, 0x11), (15, 0x00)]);
+                    let _ = self.send(cmd);
+                };
+            }
+            if ui.button("Off FM Radio").clicked() {
+                println!("Off DAB+");
+            if self.on_fm == true {
+                    self.on_fm = false;
+                    let cmd = make_cmd(0x00, &[(2, 0x00), (3, 23), (4, 0x00), (5, 0x00), (6, 0x00), (7, 0x00), (8, 0x00), (9, 0x00), (10, 0x00), (11, 0x00), (12, 0x00), (13, 0x00), (14, 0x00), (15, 0x00)]);
+                    let _ = self.send(cmd);
+                };
+            }
+        });
+// SLIDER FREQUENCY
+        ui.add_space(FIELD_MARGIN);
+        ui.scope(|ui| {
+            // let mut freq: f32 = self.frequency;
+            ui.spacing_mut().slider_width = (ui.available_width() - 150.0).max(100.0);
+            let response = ui.add(egui::Slider::new(&mut self.frequency, 88.0..=108.0)
+                .text("Frequency")
+                .step_by(0.1)
+                .fixed_decimals(1),
+            );
+            if response.drag_stopped() {
+                let text = format!("Frequency: {}", self.frequency);
+                println!("{text}");
+                let freq = (self.frequency * 100.0) as u64;
+                let freq1 = (freq & 0xFF) as u8;
+                let freq2 = ((freq & 0xFF00) >> 8) as u8 ;
+                println!("Frequency {:#x}", freq);
+                println!("Freq: {:#x} {:#x}", freq1, freq2);
+                let cmd = make_cmd(0x030, &[(2, 0x00), (3, freq1), (4, freq2), (5, 0x00), (6, 0x00), (7, 0x00), (8, 0x00), (9, 0x00), (10, 0x00), (11, 0x00), (12, 0x00), (13, 0x00), (14, 0x00), (15, 0x00)]);
+                let _ = self.send(cmd);
+            }
+        });
+// TUNE & SEEK
+        ui.add_space(FIELD_MARGIN);
         ui.horizontal(|ui| {
             if ui.button("Seek Down").clicked() {
-            self.seek_down();
+            let cmd = make_cmd(0x31, &[(2, 0x00), (3, 0x01), (4, 0x00), (5, 0x00), (6, 0x00), (7, 0x00), (8, 0x00), (9, 0x00), (10, 0x00), (11, 0x00), (12, 0x00), (13, 0x00), (14, 0x00), (15, 0x00)]);
+            let _ = self.send(cmd);
+            
+            // self.seek_down();
         }
         if ui.button("Tune Down").clicked() {
-            self.tune_down();
+            self.frequency -= 0.10;
+            if self.frequency < 87.5 {
+                self.frequency = 108.0
+            }
+            let freq = (self.frequency * 100.0) as u64;
+            let freq1 = (freq & 0xFF) as u8;
+            let freq2 = ((freq & 0xFF00) >> 8) as u8 ;
+            println!("Frequency {:#x}", freq);
+            println!("Freq: {:#x} {:#x}", freq1, freq2);
+            let cmd = make_cmd(0x030, &[(2, 0x00), (3, freq1), (4, freq2), (5, 0x00), (6, 0x00), (7, 0x00), (8, 0x00), (9, 0x00), (10, 0x00), (11, 0x00), (12, 0x00), (13, 0x00), (14, 0x00), (15, 0x00)]);
+            let _ = self.send(cmd);
         }
         if ui.button("Tune Up").clicked() {
+            self.frequency += 0.10;
+            if self.frequency > 108.1 {
+                self.frequency = 87.5
+            }
+            let freq = (self.frequency * 100.0) as u64;
+            let freq1 = (freq & 0xFF) as u8;
+            let freq2 = ((freq & 0xFF00) >> 8) as u8 ;
+            println!("Frequency {:#x}", freq);
+            println!("Freq: {:#x} {:#x}", freq1, freq2);
+            let cmd = make_cmd(0x030, &[(2, 0x00), (3, freq1), (4, freq2), (5, 0x00), (6, 0x00), (7, 0x00), (8, 0x00), (9, 0x00), (10, 0x00), (11, 0x00), (12, 0x00), (13, 0x00), (14, 0x00), (15, 0x00)]);
+            let _ = self.send(cmd);
             self.tune_up();
         }
         if ui.button("Seek Up").clicked() {
-            self.seek_up();
+            let cmd = make_cmd(0x31, &[(2, 0x00), (3, 0x03), (4, 0x00), (5, 0x00), (6, 0x00), (7, 0x00), (8, 0x00), (9, 0x00), (10, 0x00), (11, 0x00), (12, 0x00), (13, 0x00), (14, 0x00), (15, 0x00)]);
+            let _ = self.send(cmd);
+            // self.seek_up();
         }
         });
-        
+// DATE & TIME
+        ui.add_space(FIELD_MARGIN);
         ui.horizontal(|ui|{
             egui::Grid::new("Date and Time")
             .num_columns(2)
@@ -416,15 +517,17 @@ impl MyApp {
                 let mut time_ref: &str =&self.time;
                 ui.add(
                 egui::TextEdit::singleline(&mut date_ref)
-                .desired_width(200.0),
+                .desired_width(150.0),
                 );
                 ui.add(
                 egui::TextEdit::singleline(&mut time_ref)
-                .desired_width(100.0),
+                .desired_width(150.0),
                 );
                 ui.end_row();
             });
         });
+// PROGRAM ID & PROGRAM TYPE
+        ui.add_space(FIELD_MARGIN);
         ui.horizontal(|ui| {
 
             ui.label("Program ID :");
@@ -440,8 +543,10 @@ impl MyApp {
                 .desired_width(200.0),
             );
         });
+// PROGRAM SERVICE & FREQUENCY
+        ui.add_space(FIELD_MARGIN);
         ui.horizontal(|ui| {
-            ui.label("Programme Service: ");
+            ui.label("Program Service: ");
             let mut program_service_ref: &str = &self.program_service;
             ui.add(
                 egui::TextEdit::singleline(&mut program_service_ref)
@@ -454,6 +559,7 @@ impl MyApp {
                 .desired_width(200.0),
             );
         });
+// TEXTS A & B
         ui.add_space(FIELD_MARGIN);
         ui.horizontal(|ui| {
             ui.label("Text: ");
@@ -462,9 +568,7 @@ impl MyApp {
                 egui::TextEdit::singleline(&mut text_a_ref)
                 .desired_width(400.0),
             );
-            // ui.text_edit_singleline(&mut self.text_a);
         });
-        ui.add_space(FIELD_MARGIN);
         ui.horizontal(|ui| {
             ui.label("Text: ");
             let mut text_b_ref: &str = &self.text_b;
@@ -472,17 +576,33 @@ impl MyApp {
                 egui::TextEdit::singleline(&mut text_b_ref)
                 .desired_width(400.0),
             );
-            // ui.text_edit_singleline(&mut self.text_b);
         });
+// MONO STEREO
         ui.add_space(FIELD_MARGIN);
-        let mono_changed= ui.checkbox(&mut self.mono, "Mono / Stereo");
+        let mono_changed= ui.checkbox(&mut self.mono_fm, "Mono / Stereo");
         if mono_changed.changed() {
-            self.on_mono_changed();
+            if self.mono_fm {
+                let cmd = make_cmd(0x013, &[(2, 0x00), (3, 0x02), (4, 0x03), (5, 0x01), (6, 0x00), (7, 0x00), (8, 0x00), (9, 0x00), (10, 0x00), (11, 0x00), (12, 0x01), (13, 0x00), (14, 0x00), (15, 0x00)]);
+                let _ = self.send(cmd);
+            } else {
+                let cmd = make_cmd(0x013, &[(2, 0x00), (3, 0x02), (4, 0x03), (5, 0x00), (6, 0x00), (7, 0x00), (8, 0x00), (9, 0x00), (10, 0x00), (11, 0x00), (12, 0x01), (13, 0x00), (14, 0x00), (15, 0x00)]);
+                let _ = self.send(cmd);
+            }
         }
-        let mute_changed = ui.checkbox(&mut self.mute, "Mute or not");
+// MUTE
+        ui.add_space(FIELD_MARGIN);
+        let mute_changed = ui.checkbox(&mut self.mute_fm, "Mute or not");
         if mute_changed.changed() {
-            self.on_mute_changed();
+            if self.mute_fm {
+                let cmd = make_cmd(0x013, &[(2, 0x00), (3, 0x01), (4, 0x03), (5, 0x03), (6, 0x00), (7, 0x00), (8, 0x00), (9, 0x00), (10, 0x00), (11, 0x00), (12, 0x01), (13, 0x00), (14, 0x00), (15, 0x00)]);
+                let _ = self.send(cmd);
+            } else {
+                let cmd = make_cmd(0x013, &[(2, 0x00), (3, 0x01), (4, 0x03), (5, 0x00), (6, 0x00), (7, 0x00), (8, 0x00), (9, 0x00), (10, 0x00), (11, 0x00), (12, 0x01), (13, 0x00), (14, 0x00), (15, 0x00)]);
+                let _ = self.send(cmd);
+            }
         }
+// OUTPUT TYPE
+        ui.add_space(FIELD_MARGIN);
         ui.horizontal(|ui| {
             ui.label("Output: ");
             let mut output_ref: &str = &self.output;
@@ -491,39 +611,118 @@ impl MyApp {
                 .desired_width(100.0),
             );
         });
-        ui.add(egui::Slider::new(&mut self.volume, 1..=255).text("Volume"));
+// VOLUME
         ui.add_space(FIELD_MARGIN);
+        ui.scope(|ui| {
+            ui.spacing_mut().slider_width = (ui.available_width() - 150.0).max(100.0);
+            let response = ui.add(egui::Slider::new(&mut self.volume, 0..=60)
+                .text("Volume"),
+            );
+            if response.drag_stopped() {
+                let volume: u8 = (self.volume as u8) * 2;
+                let cmd = make_cmd(0x013, &[(2, 0x00), (3, 0x00), (4, 0x03), (5, volume), (6, 0x00), (7, 0x00), (8, 0x00), (9, 0x00), (10, 0x00), (11, 0x00), (12, 0x00), (13, 0x00), (14, 0x00), (15, 0x00)]);
+                let _ = self.send(cmd);
+            }
+        });
+// DE-EMPHASIS
+        ui.add_space(FIELD_MARGIN);
+        let options = [
+            ("USA", "USA 75 µs", 0_u8),
+            ("Europe", "Europe 50 µs", 1_u8),
+            ("Disabled", "Disabled", 2_u8),
+        ];
+
+        let selected_text = if self.emphasis.is_empty() {
+            "Select De-emphasis"
+        } else {
+            options
+                .iter()
+                .find(|(key, _, _)| *key == self.emphasis)
+                .map(|(_, label, _)| *label)
+                .unwrap_or(&self.emphasis)
+        };
+
         egui::ComboBox::from_label("De-emphasis")
-            .selected_text(if self.emphasis.is_empty() {
-                "Select De-emphasis"
-            } else {
-                &self.emphasis
-            })
+            .selected_text(selected_text)
             .show_ui(ui, |ui| {
-                ui.selectable_value(&mut self.emphasis, "Europe".to_string(), "Europe");
-                ui.selectable_value(&mut self.emphasis, "USA".to_string(), "USA");
+                for (key, label, val) in options {
+                    if ui
+                        .selectable_value(&mut self.emphasis, key.to_string(), label)
+                        .changed()
+                    {
+                        
+                        println!("De-emphasis: {}", val);
+                        let cmd = make_cmd(0x013, &[(2, 0x00), (3, 0x00), (4, 0x39), (5, val), (6, 0x00), (7, 0x00), (8, 0x00), (9, 0x00), (10, 0x00), (11, 0x00), (12, 0x00), (13, 0x00), (14, 0x00), (15, 0x00)]);
+                        let _ = self.send(cmd);
+                    }
+                }
             });
+        // let mut emphasis_changed = false;
+        // egui::ComboBox::from_label("De-emphasis")
+        //     .selected_text(if self.emphasis.is_empty() {
+        //         "Select De-emphasis"
+        //     } else {
+        //         &self.emphasis
+        //     })
+        //     .show_ui(ui, |ui| {
+        //         ui.selectable_value(&mut self.emphasis, "USA".to_string(), "USA 75 µs");
+        //         ui.selectable_value(&mut self.emphasis, "Europe".to_string(), "Europe 50 µs");
+        //         ui.selectable_value(&mut self.emphasis, "Disabled".to_string(), "Disabled");
+        //     });
+        //     if emphasis_changed {
+
+        //     }
+// THRESHOLD
         ui.add_space(FIELD_MARGIN);
+        let mut threshold_changed= false;
         egui::ComboBox::from_label("Seek Threshold")
             .selected_text(self.threshold.to_string())
             .show_ui(ui, |ui| {
-                for n in 0..=99 {
-                    ui.selectable_value(&mut self.threshold, n, n.to_string());
+                for n in 0u8..=127 {
+                    if ui
+                    .selectable_value(&mut self.threshold, n, n.to_string())
+                    .changed() {
+                        threshold_changed = true;
+                    }
                 }
             });
+        if threshold_changed {
+            let thres = self.threshold;
+            println!("Treshold: {}", thres);
+            let cmd = make_cmd(0x013, &[(2, 0x00), (3, 0x02), (4, 0x32), (5, thres), (6, 0x00), (7, 0x00), (8, 0x00), (9, 0x00), (10, 0x00), (11, 0x00), (12, 0x00), (13, 0x00), (14, 0x00), (15, 0x00)]);
+                let _ = self.send(cmd);
+        }
+// SELECT STATION
         ui.add_space(FIELD_MARGIN);
-        egui::ComboBox::from_label("Presets")
-            .selected_text(if self.preset_name.is_empty() {
-                "Select Preset"
-            } else {
-                &self.preset_name
-            })
+        let selected_text = match self.selected_station {
+            Some(i) => self.stations[i].name.trim().to_string(),
+            None => "Select Station".to_string(),
+        };
+        let previous_station = self.selected_station;
+        egui::ComboBox::from_label("Station Name")
+            .selected_text(selected_text)
             .show_ui(ui, |ui| {
-                for preset in &self.presets {
-                    let name = preset.name.trim().to_string();
-                    ui.selectable_value(&mut self.preset_name, name.clone(), name.clone());
+                for (i, station) in self.stations.iter().enumerate() {
+                    ui.selectable_value(
+                        &mut self.selected_station,
+                        Some(i),
+                        station.name.trim(),
+                    );
                 }
             });
+        if self.selected_station != previous_station {
+            if let Some(i) = self.selected_station {
+                let station = &self.stations[i];
+                let freq = (station.channel * 100.0) as u64;
+                let freq1 = (freq & 0xFF) as u8;
+                let freq2 = ((freq & 0xFF00) >> 8) as u8 ;
+                // println!("Frequency {:#x}", freq);
+                // println!("Freq: {:#x} {:#x}", freq1, freq2);
+                let cmd = make_cmd(0x030, &[(2, 0x00), (3, freq1), (4, freq2), (5, 0x00), (6, 0x00), (7, 0x00), (8, 0x00), (9, 0x00), (10, 0x00), (11, 0x00), (12, 0x00), (13, 0x00), (14, 0x00), (15, 0x00)]);
+                let _ = self.send(cmd);
+            }
+        }
+// DI CODES
         ui.add_space(FIELD_MARGIN);
         ui.horizontal(|ui| {
             ui.label("DI Codes: ");
@@ -552,8 +751,8 @@ impl MyApp {
                 egui::TextEdit::singleline(&mut dynamic_ref)
                 .desired_width(100.0),
             );
-
         });
+// FLAGS
         ui.add_space(FIELD_MARGIN);
         ui.horizontal(|ui| {
             ui.label("Flags: ");
@@ -561,8 +760,8 @@ impl MyApp {
             self.show_text(ui, String::from("TP"), self.tp);
             self.show_text(ui, String::from("MS"), self.ms);
         });
+// STATUS PROGRESS BAR
         ui.add_space(FIELD_MARGIN);
-
         let rssi_str = self.rssi.to_string();
         let snr_str = self.snr.to_string();
         let multipath_str = self.multipath.to_string();
@@ -581,34 +780,19 @@ impl MyApp {
         ui.add(egui::ProgressBar::new((self.frequency_offset as f32).abs() / 100.0).show_percentage().text(format!("Frequency Offset: {frequency_offset_str} BPPM")));
         ui.add(egui::ProgressBar::new((self.soft_mute_attenuation & 0x1F) as f32  / 100.0).show_percentage().text(format!("Soft Mute: {soft_mute_str} db")));
         ui.add(egui::ProgressBar::new(self.high_cut / 1000.0).show_percentage().text(format!("High Cut: {high_cut_str} kHz")));
-
-        ui.horizontal(|ui| {
-            if ui.button("Test FM Radio").clicked() {
-                 if let Err(e) = self.test("capture_fm.bin") {
-                    eprintln!("Erreur de lecture de capture_fm.bin : {e}");
-                }
-            }
-        });
-
+// TEST FUNCTION
+        // ui.horizontal(|ui| {
+        //     if ui.button("Test FM Radio").clicked() {
+        //          if let Err(e) = self.test("capture_fm.bin") {
+        //             eprintln!("Erreur de lecture de capture_fm.bin : {e}");
+        //         }
+        //     }
+        // });
     }
 
-    fn show_text(&mut self, ui: &mut egui::Ui, text: String, condition: bool) {
-        let (text_color, background_color) = if condition {
-            (Color32::GREEN, Color32::from_rgb(222, 255, 200))
-        } else {
-            (Color32::RED, Color32::from_rgb(255, 200, 210))
-        };
-        let mut text_ref: &str = &text;
-        ui.add(
-                egui::TextEdit::singleline(&mut text_ref)
-                .desired_width(200.0)
-                .text_color(text_color)
-                .background_color(background_color)
-                );
-    }
-
+// *** PAGE 2 DAB+ RADIO ***
     fn page2_ui(&mut self, ui: &mut egui::Ui) {
-        // self.open_dab();
+// TITLE PAGE 
         ui.vertical_centered(|ui| {
             ui.add_space(20.0);
             ui.heading(if self.selected_page.trim().is_empty() {
@@ -618,6 +802,7 @@ impl MyApp {
             });
              ui.label("Work in progress");
         });
+// MESSAGE
         ui.add_space(FIELD_MARGIN);
         let mut message_dab_ref: &str = &self.message_dab;
         ui.horizontal(|ui|{
@@ -627,7 +812,7 @@ impl MyApp {
                 .desired_width(200.0),
                 );
         });
-
+// DATE & TIME
         ui.label("Date and Time: ");
         ui.horizontal(|ui| {
             let mut date_time_ref:&str = &self.date_time;
@@ -636,19 +821,37 @@ impl MyApp {
                 .desired_width(600.0),
             )
         });
-         
+// SCAN & ON/ OFF BUTTONS FOR DAB+ RADIO
         ui.add_space(FIELD_MARGIN);
         ui.horizontal(|ui| {
             if ui.button("Scan").clicked() {
                 self.scan_command = true;
                 self.scan_loading = true;
-                // self.scan();
-                if let Err(e) = self.test("capture_dab_scan.bin") {
-                    eprintln!("Erreur de lecture de capture.bin : {e}");
-                }
+                let cmd = make_cmd(0x40, &[(2, 0x01), (3, 0x00), (4, 0x00), (5, 0x00), (6, 0x00), (7, 0x00), (8, 0x00), (9, 0x00), (10, 0x00), (11, 0x00), (12, 0x00), (13, 0x00), (14, 0x00), (15, 0x00)]);
+                let _ = self.send(cmd);
+            }
+            if ui.button("On DAB+").clicked() {
+                println!("On DAB+");
+                if self.on_dab == false {
+                    self.on_dab = true;
+                    let cmd = make_cmd(0x01, &[(2, 0x02), (5, 0x09), (6, 0xF2)]);
+                    let _ = self.send(cmd);
+                    // France Inter
+                    let cmd = make_cmd(0x081, &[(2, 0x00), (3, 23), (4, 0x00), (5, 0x01), (6, 0xF2), (7, 0x00), (8, 0x00), (9, 0x08), (10, 0x00), (11, 0xFE), (12, 0x01), (13, 0x00), (14, 0x00), (15, 0x00)]);
+                    let _ = self.send(cmd);
+                };
+            }
+            if ui.button("Off DAB+").clicked() {
+                println!("Off DAB+");
+            if self.on_dab == true {
+                    self.on_dab = false;
+                    let cmd = make_cmd(0x00, &[(2, 0x00), (3, 23), (4, 0x00), (5, 0x00), (6, 0x00), (7, 0x00), (8, 0x00), (9, 0x00), (10, 0x00), (11, 0x00), (12, 0x00), (13, 0x00), (14, 0x00), (15, 0x00)]);
+                    let _ = self.send(cmd);
+                };
             }
         });
-        
+// IMAGE DAB+ , INDEX & NAME
+        ui.add_space(FIELD_MARGIN);
         if self.new_image_ready {
                 let ctx = ui.ctx().clone();
                 self.load_image(&ctx);
@@ -657,7 +860,8 @@ impl MyApp {
             if let Some(tex) = &self.texture {
                 ui.image(tex); // ou ui.add(egui::Image::new(tex).max_width(400.0))
             } else {
-                let uri = format!("file:///{}", self.chemin_image);
+                // self.path_image = String::from("C:/Users/alain/Documents/Rust/radio3/src/assets/dab_default.jpg");
+                let uri = format!("file:///{}", self.path_image);
                 ui.add(
                 egui::Image::new(uri)
                     .fit_to_exact_size(egui::vec2(320.0, 240.0)),
@@ -676,22 +880,48 @@ impl MyApp {
                 .desired_width(500.0),
             );
         });
-
-
-
+// SELECT SERVICE
         ui.add_space(FIELD_MARGIN);
+        let selected_text = match self.selected_service {
+            Some(i) => self.services[i].service_name.trim().to_string(),
+            None => "Select Service".to_string(),
+        };
+        let previous = self.selected_service;
         egui::ComboBox::from_label("Service Name")
-            .selected_text(if self.service_name.is_empty() {
-                "Select Service"
-            } else {
-                &self.service_name
-            })
+            .selected_text(selected_text)
             .show_ui(ui, |ui| {
-                for service in &self.services {
-                    let name = service.service_name.trim().to_string();
-                    ui.selectable_value(&mut self.service_name, name.clone(), name.clone());
+                for (i, service) in self.services.iter().enumerate() {
+                    ui.selectable_value(
+                        &mut self.selected_service,
+                        Some(i),
+                        service.service_name.trim(),
+                    );
                 }
             });
+        if self.selected_service != previous {
+            if let Some(i) = self.selected_service {
+                let service = &self.services[i];
+                let tune_index: u8 = service.tune_index.trim().parse::<u8>().unwrap_or(0);
+                let service_id: u64 = u64::from_str_radix(service.service_id.trim_start_matches("0x"), 16)
+                    .expect("Valeur hexadécimale invalide");
+                let sid5 = (service_id & 0xFF) as u8; 
+                let sid6 = ((service_id & 0xFF00) >> 8) as u8;
+                let sid7 = ((service_id & 0xFF0000) >> 16) as u8;
+                let sid8 = ((service_id & 0xFF000000)  >> 32) as u8;
+                let component_id: u64 = u64::from_str_radix(service.component_id.trim_start_matches("0x"), 16)
+                    .expect("Valeur hexadécimale invalide");
+                let cid9 = (component_id & 0xFF) as u8; 
+                let cid10 = ((component_id & 0xFF00) >> 8) as u8;
+                let cid11 = ((component_id & 0xFF0000) >> 16) as u8;
+                let cid12 = ((component_id & 0xFF000000) >> 32) as u8;
+                // println!("Tune Index {}", tune_index);
+                // println!("Service Id: {:#x} {:#x} {:#x} {:#x}", sid5, sid6, sid7, sid8);
+                // println!("Component Id Id: {:#x} {:#x} {:#x} {:#x}", cid9, cid10, cid11, cid12);
+                let cmd = make_cmd(0x081, &[(2, 0x00), (3, tune_index), (4, 0x00), (5, sid5), (6, sid6), (7, sid7), (8, sid8), (9, cid9), (10, cid10), (11, cid11), (12, cid12), (13, 0x00), (14, 0x00), (15, 0x00)]);
+                let _ = self.send(cmd);
+            }
+        }
+// CURRENT SERVICE
         ui.add_space(FIELD_MARGIN);
         ui.horizontal(|ui| {
             ui.label("Current Service: ");
@@ -701,6 +931,7 @@ impl MyApp {
                 .desired_width(400.0),
             );
         });
+// TITLE & ARTIST
         ui.add_space(FIELD_MARGIN);
         ui.horizontal(|ui| {
             ui.label("Title: ");
@@ -719,40 +950,62 @@ impl MyApp {
                 .desired_width(800.0),
             );
         });
-        ui.add_space(FIELD_MARGIN);
-        ui.horizontal(|ui| {
-            ui.label("Dynamic Label: ");
-            let mut dynamic_label_ref: &str = &self.dynamic_label;
-            ui.add(
-                egui::TextEdit::singleline(&mut dynamic_label_ref)
-                .desired_width(800.0),
-            );
-        });
-        ui.add_space(FIELD_MARGIN);
         let title_artist_changed= ui.checkbox(&mut self.title_artist, "Artist / Title");
         if title_artist_changed.changed() {
             self.on_title_artist_changed();
+        // ui.add_space(FIELD_MARGIN);
+        // ui.horizontal(|ui| {
+        //     ui.label("Dynamic Label: ");
+        //     let mut dynamic_label_ref: &str = &self.dynamic_label;
+        //     ui.add(
+        //         egui::TextEdit::singleline(&mut dynamic_label_ref)
+        //         .desired_width(800.0),
+        //     );
+        // });
         }
-
+// MONO/STEREO
         ui.add_space(FIELD_MARGIN);
         let mono_dab_changed= ui.checkbox(&mut self.mono_dab, "Mono / Stereo");
         if mono_dab_changed.changed() {
-            self.on_mono_dab_changed();
+            if self.mono_dab {
+                let cmd = make_cmd(0x013, &[(2, 0x00), (3, 0x02), (4, 0x03), (5, 0x01), (6, 0x00), (7, 0x00), (8, 0x00), (9, 0x00), (10, 0x00), (11, 0x00), (12, 0x01), (13, 0x00), (14, 0x00), (15, 0x00)]);
+                let _ = self.send(cmd);
+            } else {
+                let cmd = make_cmd(0x013, &[(2, 0x00), (3, 0x02), (4, 0x03), (5, 0x00), (6, 0x00), (7, 0x00), (8, 0x00), (9, 0x00), (10, 0x00), (11, 0x00), (12, 0x01), (13, 0x00), (14, 0x00), (15, 0x00)]);
+                let _ = self.send(cmd);
+            }
         }
+// MUTE
+        ui.add_space(FIELD_MARGIN);
         let mute_dab_changed = ui.checkbox(&mut self.mute_dab, "Mute or not");
         if mute_dab_changed.changed() {
-            self.on_mute_dab_changed();
+            if self.mute_dab {
+                let cmd = make_cmd(0x013, &[(2, 0x00), (3, 0x01), (4, 0x03), (5, 0x03), (6, 0x00), (7, 0x00), (8, 0x00), (9, 0x00), (10, 0x00), (11, 0x00), (12, 0x01), (13, 0x00), (14, 0x00), (15, 0x00)]);
+                let _ = self.send(cmd);
+            } else {
+                let cmd = make_cmd(0x013, &[(2, 0x00), (3, 0x01), (4, 0x03), (5, 0x00), (6, 0x00), (7, 0x00), (8, 0x00), (9, 0x00), (10, 0x00), (11, 0x00), (12, 0x01), (13, 0x00), (14, 0x00), (15, 0x00)]);
+                let _ = self.send(cmd);
+            }
         }
+// OUTPUT TYPE
+        ui.add_space(FIELD_MARGIN);
         ui.horizontal(|ui| {
             ui.label("Output: ");
             let mut output_dab_ref: &str = &self.output_dab;
             ui.add(
                 egui::TextEdit::singleline(&mut output_dab_ref)
-                .desired_width(100.0),
+                .desired_width(200.0),
             );
         });
-        ui.add(egui::Slider::new(&mut self.volume, 1..=255).text("Volume"));
-
+// VOLUME DAB+
+        ui.add_space(FIELD_MARGIN);
+        let volume_changed = ui.add(egui::Slider::new(&mut self.volume, 1..=60).text("Volume"));
+        if volume_changed.changed() {
+            let volume: u8 = (self.volume as u8) * 2;
+            let cmd = make_cmd(0x013, &[(2, 0x00), (3, 0x00), (4, 0x03), (5, volume), (6, 0x00), (7, 0x00), (8, 0x00), (9, 0x00), (10, 0x00), (11, 0x00), (12, 0x01), (13, 0x00), (14, 0x00), (15, 0x00)]);
+            let _ = self.send(cmd);
+        }
+// AUDIO INFO
         ui.add_space(FIELD_MARGIN);
         ui.label("Audio Info:: ");
         ui.horizontal(|ui| {
@@ -762,6 +1015,7 @@ impl MyApp {
                 .desired_width(600.0),
             )
         });
+// PROGRESS BAR STATUS
         ui.add_space(FIELD_MARGIN);
         let rssi_dab_str = self.rssi_dab.to_string();
         let snr_dab_str = self.snr_dab.to_string();
@@ -771,154 +1025,151 @@ impl MyApp {
         ui.add(egui::ProgressBar::new(self.snr_dab as f32 / 100.0).show_percentage().text(format!("SNR: {snr_dab_str} db")));
         ui.add(egui::ProgressBar::new(self.cnr_dab as f32 / 100.0).show_percentage().text(format!("Multipath: {cnr_dab_str} db")));
         ui.add(egui::ProgressBar::new(self.fic_quality_dab as f32 / 100.0).show_percentage().text(format!("Stereo Blend: {fic_quality_dab_str} %")));
-
         ui.add_space(FIELD_MARGIN);
+// TEST DAB+ FUNCTIONS
+        // ui.horizontal(|ui| {
+        //     // if ui.button("Test Scan").clicked() {
+        //     //     self.scan();
+        //     // }
+        //     if ui.button("Test List not available").clicked() {
+        //         let buffer_in: Vec<u8> = vec! [0xFF, 0x81, 0x80, 0x00, 0xC0, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x54, 0x53,
+        //                  0x46, 0x20, 0x4A, 0x41, 0x5A, 0x5A, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20,
+        //                  0x00, 0xFF, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
+        //         self.on_read(&buffer_in);
+        //     }
+        //     if ui.button("Test Service Info").clicked() {
+        //         let buffer_in: Vec<u8> = vec! [0xC0, 0x81, 0x80, 0x00, 0xC0, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x54, 0x53,
+        //             0x46, 0x20, 0x4A, 0x41, 0x5A, 0x5A, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20,
+        //             0x00, 0xFF, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
+        //         self.dab_get_service_info(&buffer_in);
+        //     }
+        //     if ui.button("Test Date/Time").clicked() {
+        //         let buffer_in: Vec<u8> = vec! [0xBC, 0x81, 0x80, 0x00, 0xC0, 0x00, 0x00, 0x00, 0xE7, 0x07, 0x05, 0x0E, 0x0A, 0x04, 0x25,
+        //             0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        //             0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
+        //         self.dab_get_time(&buffer_in);
+        //     }
+        //     if ui.button("Test Audio Info").clicked() {
+        //         let buffer_in: Vec<u8> = vec![0xBD, 0x81, 0x80, 0x00, 0xC0, 0x00, 0x00, 0x00, 0x58, 0x00, 0x80, 0xBB, 0x26, 0x00,
+        //             0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        //             0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
+        //         self.on_read(&buffer_in);
+        //     }
+        // });
+        // ui.horizontal(|ui| {
+        //     if ui.button("Test Get Digital Service").clicked() {
+        //         let buffer_in: Vec<u8> = vec! [0x84, 0x81, 0x80, 0x00, 0xC0, 0x00, 0x00, 0x20, 0x01, 0x00, 0x03, 0x80, 0x23, 0xF2,
+        //                      0x00, 0x00, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x2F, 0x00, 0x00, 0x00, 0x00, 0x00,
+        //                      0x00, 0x00, 0x4C, 0x45, 0x41, 0x4E, 0x20, 0x4F, 0x4E, 0x20, 0x4D, 0x45];
+        //         self.on_read(&buffer_in);
+        //         let buffer_in: Vec<u8> = vec! [0x84, 0x81, 0x80, 0x00, 0xC0, 0x00, 0x01, 0x20, 0x20, 0x2D, 0x20, 0x54, 0x48, 0x4F,
+        //                      0x4D, 0x41, 0x53, 0x20, 0x45, 0x4E, 0x48, 0x43, 0x4F, 0x20, 0x2F, 0x20, 0x53, 0x54,
+        //                      0x45, 0x50, 0x48, 0x41, 0x4E, 0x45, 0x20, 0x4B, 0x45, 0x52, 0x45, 0x43];
+        //         self.on_read(&buffer_in);
+        //         let buffer_in: Vec<u8> = vec! [0x84, 0x81, 0x80, 0x00, 0xC0, 0x00, 0x02, 0x03, 0x4B, 0x49, 0x00, 0x54, 0x48, 0x4F,
+        //                      0x4D, 0x41, 0x53, 0x20, 0x45, 0x4E, 0x48, 0x43, 0x4F, 0x20, 0x2F, 0x20, 0x53, 0x54,
+        //                      0x45, 0x50, 0x48, 0x41, 0x4E, 0x45, 0x20, 0x4B, 0x45, 0x52, 0x45, 0x43];
+        //         self.on_read(&buffer_in);
+        //         let buffer_in: Vec<u8> = vec! [0x84, 0x81, 0x80, 0x00, 0xC0, 0x00, 0x00, 0x1E, 0x01, 0x00, 0x03, 0x80, 0x23, 0xF2,
+        //                      0x00, 0x00, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x0A, 0x00, 0x00, 0x00, 0x00, 0x00,
+        //                      0x12, 0x00, 0x05, 0x01, 0x00, 0x09, 0x04, 0x0D, 0x1E, 0x00, 0x00, 0x00];
+        //         self.on_read(&buffer_in);
 
-        ui.horizontal(|ui| {
-            // if ui.button("Test Scan").clicked() {
-            //     self.scan();
-            // }
-            if ui.button("Test List not available").clicked() {
-                let buffer_in: Vec<u8> = vec! [0xFF, 0x81, 0x80, 0x00, 0xC0, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x54, 0x53,
-                         0x46, 0x20, 0x4A, 0x41, 0x5A, 0x5A, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20,
-                         0x00, 0xFF, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
-                self.on_read(&buffer_in);
-            }
-            if ui.button("Test Service Info").clicked() {
-                let buffer_in: Vec<u8> = vec! [0xC0, 0x81, 0x80, 0x00, 0xC0, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x54, 0x53,
-                    0x46, 0x20, 0x4A, 0x41, 0x5A, 0x5A, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20,
-                    0x00, 0xFF, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
-                self.dab_get_service_info(&buffer_in);
-            }
-            if ui.button("Test Date/Time").clicked() {
-                let buffer_in: Vec<u8> = vec! [0xBC, 0x81, 0x80, 0x00, 0xC0, 0x00, 0x00, 0x00, 0xE7, 0x07, 0x05, 0x0E, 0x0A, 0x04, 0x25,
-                    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-                    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
-                self.dab_get_time(&buffer_in);
-            }
-            if ui.button("Test Audio Info").clicked() {
-                let buffer_in: Vec<u8> = vec![0xBD, 0x81, 0x80, 0x00, 0xC0, 0x00, 0x00, 0x00, 0x58, 0x00, 0x80, 0xBB, 0x26, 0x00,
-                    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-                    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
-                self.on_read(&buffer_in);
-            }
-        });
-        ui.horizontal(|ui| {
-            if ui.button("Test Get Digital Service").clicked() {
-                let buffer_in: Vec<u8> = vec! [0x84, 0x81, 0x80, 0x00, 0xC0, 0x00, 0x00, 0x20, 0x01, 0x00, 0x03, 0x80, 0x23, 0xF2,
-                             0x00, 0x00, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x2F, 0x00, 0x00, 0x00, 0x00, 0x00,
-                             0x00, 0x00, 0x4C, 0x45, 0x41, 0x4E, 0x20, 0x4F, 0x4E, 0x20, 0x4D, 0x45];
-                self.on_read(&buffer_in);
-                let buffer_in: Vec<u8> = vec! [0x84, 0x81, 0x80, 0x00, 0xC0, 0x00, 0x01, 0x20, 0x20, 0x2D, 0x20, 0x54, 0x48, 0x4F,
-                             0x4D, 0x41, 0x53, 0x20, 0x45, 0x4E, 0x48, 0x43, 0x4F, 0x20, 0x2F, 0x20, 0x53, 0x54,
-                             0x45, 0x50, 0x48, 0x41, 0x4E, 0x45, 0x20, 0x4B, 0x45, 0x52, 0x45, 0x43];
-                self.on_read(&buffer_in);
-                let buffer_in: Vec<u8> = vec! [0x84, 0x81, 0x80, 0x00, 0xC0, 0x00, 0x02, 0x03, 0x4B, 0x49, 0x00, 0x54, 0x48, 0x4F,
-                             0x4D, 0x41, 0x53, 0x20, 0x45, 0x4E, 0x48, 0x43, 0x4F, 0x20, 0x2F, 0x20, 0x53, 0x54,
-                             0x45, 0x50, 0x48, 0x41, 0x4E, 0x45, 0x20, 0x4B, 0x45, 0x52, 0x45, 0x43];
-                self.on_read(&buffer_in);
-                let buffer_in: Vec<u8> = vec! [0x84, 0x81, 0x80, 0x00, 0xC0, 0x00, 0x00, 0x1E, 0x01, 0x00, 0x03, 0x80, 0x23, 0xF2,
-                             0x00, 0x00, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x0A, 0x00, 0x00, 0x00, 0x00, 0x00,
-                             0x12, 0x00, 0x05, 0x01, 0x00, 0x09, 0x04, 0x0D, 0x1E, 0x00, 0x00, 0x00];
-                self.on_read(&buffer_in);
+        //     }
 
-            }
+        //     if ui.button("Ensemble Show").clicked() {
+        //         self.tuning_for_new_ensemble();
+        //     }
 
-            if ui.button("Ensemble Show").clicked() {
-                self.tuning_for_new_ensemble();
-            }
+        //     if ui.button("Part Info").clicked() {
+        //         let buffer_in: Vec<u8> = vec![
+        //             0x08, 0x80, 0x80, 0x00, 0xC0, 0x00, 0x00, 0x00, 0x00, 0x00, 
+        //             0x00, 0x00, 0x4C, 0x12, 0x00, 0x00, 0x00, 0x00, 0x4C, 0x12, 
+        //             0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x50, 0x49, 0x43, 
+        //             0x31, 0x38, 0x4C, 0x46, 0x32, 0x35, 0x4B, 0x35, 0x30, 0x00];
+        //         self.on_read(&buffer_in);
+        //         let buffer_in: Vec<u8> = vec![
+        //             0x09, 0x80, 0x80, 0x00, 0xC0, 0x00, 0x00, 0x00, 0x02, 0xFF, 
+        //             0x44, 0x41, 0x42, 0x20, 0x53, 0x48, 0x49, 0x45, 0x4C, 0x44, 
+        //             0x20, 0x4F, 0x6C, 0x65, 0x64, 0x20, 0x53, 0x48, 0x31, 0x31, 
+        //             0x30, 0x36, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20];
+        //         self.on_read(&buffer_in);
+        //         let buffer_in: Vec<u8> = vec![
+        //             0x12, 0x80, 0x80, 0x00, 0xC0, 0x00, 0x00, 0x00, 0x06, 0x00, 
+        //             0x0A, 0x00, 0x85, 0x3D, 0x00, 0x00, 0x01, 0x01, 0x00, 0x00, 
+        //             0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 
+        //             0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
+        //         self.on_read(&buffer_in);
+        //         let buffer_in: Vec<u8> = vec![
+        //             0xF0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 
+        //             0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 
+        //             0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 
+        //             0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
+        //         self.on_read(&buffer_in);
+        //         let buffer_in: Vec<u8> = vec![
+        //             0xB2, 0x81, 0x80, 0x00, 0xC0, 0x00, 0x00, 0x00, 0x04, 0x05, 
+        //             0x3C, 0x09, 0x64, 0x13, 0x00, 0x00, 0x70, 0x41, 0x03, 0x00, 
+        //             0x17, 0xFF, 0x1F, 0x00, 0x42, 0x00, 0x0A, 0x00, 0x00, 0x00, 
+        //             0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
+        //         self.on_read(&buffer_in);
+        //         let buffer_in: Vec<u8> = vec![
+        //             0xBC, 0x81, 0x80, 0x00, 0xC0, 0x00, 0x00, 0x00, 0xEA, 0x07, 
+        //             0x0C, 0x06, 0x14, 0x2F, 0x14, 0x00, 0x00, 0x00, 0x00, 0x00, 
+        //             0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 
+        //             0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
+        //         self.on_read(&buffer_in);
+        //         let buffer_in: Vec<u8> = vec![
+        //             0xBD, 0x81, 0x80, 0x00, 0xC0, 0x00, 0x00, 0x00, 0x58, 0x00, 
+        //             0x80, 0xBB, 0x26, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 
+        //             0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 
+        //             0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
+        //         self.on_read(&buffer_in);
+        //         let buffer_in: Vec<u8> = vec![
+        //             0xC0, 0x81, 0x80, 0x00, 0xC0, 0x00, 0x00, 0x00, 0x00, 0x01, 
+        //             0x00, 0x00, 0x46, 0x52, 0x41, 0x4E, 0x43, 0x45, 0x20, 0x49, 
+        //             0x4E, 0x54, 0x45, 0x52, 0x20, 0x20, 0x20, 0x20, 0xF0, 0x01, 
+        //             0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
+        //         self.on_read(&buffer_in);
+        //         let buffer_in: Vec<u8> = vec![
+        //             0xB2, 0x81, 0x80, 0x00, 0xC0, 0x00, 0x00, 0x00, 0x04, 0x05, 
+        //             0x3C, 0x0A, 0x64, 0x13, 0x00, 0x00, 0x70, 0x41, 0x03, 0x00, 
+        //             0x17, 0x00, 0x1F, 0x00, 0x42, 0x00, 0x0A, 0x00, 0x00, 0x00, 
+        //             0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
+        //         self.on_read(&buffer_in);
+        //         let buffer_in: Vec<u8> = vec![
+        //             0xBC, 0x81, 0x80, 0x00, 0xC0, 0x00, 0x00, 0x00, 0xEA, 0x07, 
+        //             0x0C, 0x06, 0x14, 0x2F, 0x16, 0x00, 0x00, 0x00, 0x00, 0x00, 
+        //             0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 
+        //             0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
+        //         self.on_read(&buffer_in);
+        //         let buffer_in: Vec<u8> = vec![
+        //             0xBD, 0x81, 0x80, 0x00, 0xC0, 0x00, 0x00, 0x00, 0x58, 0x00, 
+        //             0x80, 0xBB, 0x26, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 
+        //             0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 
+        //             0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
+        //         self.on_read(&buffer_in);
+        //     }
+        //     if ui.button("Test").clicked() {
+        //         // self.test();
+        //         if let Err(e) = self.test("capture_dab.bin") {
+        //             eprintln!("Erreur de lecture de capture.bin : {e}");
+        //         }
+        //     }
+        //     if ui.button("Test Open DAB").clicked() {
+        //         // self.open_dab();
+        //         println!("On DAB+");
+        //         // if let Err(e) = self.test("capture_dab_scan.bin") {
+        //         //     eprintln!("Erreur de lecture de capture.bin : {e}");
+        //         // }
+        //         let cmd = make_cmd(0x01, &[(2, 0x02), (5, 0x09), (6, 0xF2)]);
+        //         let _ = self.send(cmd);
 
-            if ui.button("Part Info").clicked() {
-                let buffer_in: Vec<u8> = vec![
-                    0x08, 0x80, 0x80, 0x00, 0xC0, 0x00, 0x00, 0x00, 0x00, 0x00, 
-                    0x00, 0x00, 0x4C, 0x12, 0x00, 0x00, 0x00, 0x00, 0x4C, 0x12, 
-                    0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x50, 0x49, 0x43, 
-                    0x31, 0x38, 0x4C, 0x46, 0x32, 0x35, 0x4B, 0x35, 0x30, 0x00];
-                self.on_read(&buffer_in);
-                let buffer_in: Vec<u8> = vec![
-                    0x09, 0x80, 0x80, 0x00, 0xC0, 0x00, 0x00, 0x00, 0x02, 0xFF, 
-                    0x44, 0x41, 0x42, 0x20, 0x53, 0x48, 0x49, 0x45, 0x4C, 0x44, 
-                    0x20, 0x4F, 0x6C, 0x65, 0x64, 0x20, 0x53, 0x48, 0x31, 0x31, 
-                    0x30, 0x36, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20];
-                self.on_read(&buffer_in);
-                let buffer_in: Vec<u8> = vec![
-                    0x12, 0x80, 0x80, 0x00, 0xC0, 0x00, 0x00, 0x00, 0x06, 0x00, 
-                    0x0A, 0x00, 0x85, 0x3D, 0x00, 0x00, 0x01, 0x01, 0x00, 0x00, 
-                    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 
-                    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
-                self.on_read(&buffer_in);
-                let buffer_in: Vec<u8> = vec![
-                    0xF0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 
-                    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 
-                    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 
-                    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
-                self.on_read(&buffer_in);
-                let buffer_in: Vec<u8> = vec![
-                    0xB2, 0x81, 0x80, 0x00, 0xC0, 0x00, 0x00, 0x00, 0x04, 0x05, 
-                    0x3C, 0x09, 0x64, 0x13, 0x00, 0x00, 0x70, 0x41, 0x03, 0x00, 
-                    0x17, 0xFF, 0x1F, 0x00, 0x42, 0x00, 0x0A, 0x00, 0x00, 0x00, 
-                    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
-                self.on_read(&buffer_in);
-                let buffer_in: Vec<u8> = vec![
-                    0xBC, 0x81, 0x80, 0x00, 0xC0, 0x00, 0x00, 0x00, 0xEA, 0x07, 
-                    0x0C, 0x06, 0x14, 0x2F, 0x14, 0x00, 0x00, 0x00, 0x00, 0x00, 
-                    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 
-                    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
-                self.on_read(&buffer_in);
-                let buffer_in: Vec<u8> = vec![
-                    0xBD, 0x81, 0x80, 0x00, 0xC0, 0x00, 0x00, 0x00, 0x58, 0x00, 
-                    0x80, 0xBB, 0x26, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 
-                    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 
-                    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
-                self.on_read(&buffer_in);
-                let buffer_in: Vec<u8> = vec![
-                    0xC0, 0x81, 0x80, 0x00, 0xC0, 0x00, 0x00, 0x00, 0x00, 0x01, 
-                    0x00, 0x00, 0x46, 0x52, 0x41, 0x4E, 0x43, 0x45, 0x20, 0x49, 
-                    0x4E, 0x54, 0x45, 0x52, 0x20, 0x20, 0x20, 0x20, 0xF0, 0x01, 
-                    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
-                self.on_read(&buffer_in);
-                let buffer_in: Vec<u8> = vec![
-                    0xB2, 0x81, 0x80, 0x00, 0xC0, 0x00, 0x00, 0x00, 0x04, 0x05, 
-                    0x3C, 0x0A, 0x64, 0x13, 0x00, 0x00, 0x70, 0x41, 0x03, 0x00, 
-                    0x17, 0x00, 0x1F, 0x00, 0x42, 0x00, 0x0A, 0x00, 0x00, 0x00, 
-                    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
-                self.on_read(&buffer_in);
-                let buffer_in: Vec<u8> = vec![
-                    0xBC, 0x81, 0x80, 0x00, 0xC0, 0x00, 0x00, 0x00, 0xEA, 0x07, 
-                    0x0C, 0x06, 0x14, 0x2F, 0x16, 0x00, 0x00, 0x00, 0x00, 0x00, 
-                    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 
-                    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
-                self.on_read(&buffer_in);
-                let buffer_in: Vec<u8> = vec![
-                    0xBD, 0x81, 0x80, 0x00, 0xC0, 0x00, 0x00, 0x00, 0x58, 0x00, 
-                    0x80, 0xBB, 0x26, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 
-                    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 
-                    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
-                self.on_read(&buffer_in);
-            }
-            if ui.button("Test").clicked() {
-                // self.test();
-                if let Err(e) = self.test("capture_dab.bin") {
-                    eprintln!("Erreur de lecture de capture.bin : {e}");
-                }
-            }
-            if ui.button("Test Open DAB").clicked() {
-                // self.open_dab();
-                println!("On DAB+");
-                // if let Err(e) = self.test("capture_dab_scan.bin") {
-                //     eprintln!("Erreur de lecture de capture.bin : {e}");
-                // }
-                let cmd = make_cmd(0x01, &[(2, 0x02), (5, 0x09), (6, 0xF2)]);
-                let _ = self.send(cmd);
-
-                let cmd = make_cmd(0x081, &[(2, 0x00), (3, 23), (4, 0x00), (5, 0x01), (6, 0xF2), (7, 0x00), (8, 0x00), (9, 0x08), (10, 0x00), (11, 0xFE), (12, 0x01), (13, 0x00), (14, 0x00), (15, 0x00)]);
-                let _ = self.send(cmd);
-
-
-            }
-        });
+        //         let cmd = make_cmd(0x081, &[(2, 0x00), (3, 23), (4, 0x00), (5, 0x01), (6, 0xF2), (7, 0x00), (8, 0x00), (9, 0x08), (10, 0x00), (11, 0xFE), (12, 0x01), (13, 0x00), (14, 0x00), (15, 0x00)]);
+        //         let _ = self.send(cmd);
 
 
+        //     }
+        // });
     }
 // *** COMMON FUNCTIONS ***
     fn setup_theme(&self, ctx: &egui::Context) {
@@ -929,41 +1180,41 @@ impl MyApp {
             ctx.set_visuals(egui::Visuals::light());
         }
     }
+// READING TEST FILES
+    // fn test(&mut self, my_file: &str) -> std::io::Result<()> {
 
-    fn test(&mut self, my_file: &str) -> std::io::Result<()> {
-        // let file = File::open("capture2.bin")?;
-        let file = File::open(my_file)?;
-        let mut reader = BufReader::new(file);
+    //     let file = File::open(my_file)?;
+    //     let mut reader = BufReader::new(file);
 
-        let mut buf = [0u8; REPORT_SIZE];
-        let mut count: u64 = 0;
+    //     let mut buf = [0u8; REPORT_SIZE];
+    //     let mut count: u64 = 0;
 
-        loop {
-            match reader.read_exact(&mut buf) {
-                Ok(()) => {
-                    count += 1;
-                    // Traitement d'un rapport : ici, simple affichage des 16 premiers octets
-                    // if count <= 16 {
-                    //     println!("#{count} : {:02X?}", &buf[..40]);
-                    // }
-                    if count <= 1000 {
-                    // let hex_bytes: Vec<String> = buf[..40]
-                    //     .iter()
-                    //     .map(|b| format!("0x{:02X}", b))
-                    //     .collect();
-                    // println!("#{count} : [{}]", hex_bytes.join(", "));
-                    self.on_read(&buf);
-    }
-                }
-                // Fin de fichier : soit propre, soit dernier bloc incomplet
-                Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => break,
-                Err(e) => return Err(e),
-            }
-        }
+    //     loop {
+    //         match reader.read_exact(&mut buf) {
+    //             Ok(()) => {
+    //                 count += 1;
+    //                 // Traitement d'un rapport : ici, simple affichage des 16 premiers octets
+    //                 // if count <= 16 {
+    //                 //     println!("#{count} : {:02X?}", &buf[..40]);
+    //                 // }
+    //                 if count <= 1000 {
+    //                 // let hex_bytes: Vec<String> = buf[..40]
+    //                 //     .iter()
+    //                 //     .map(|b| format!("0x{:02X}", b))
+    //                 //     .collect();
+    //                 // println!("#{count} : [{}]", hex_bytes.join(", "));
+    //                 self.on_read(&buf);
+    // }
+    //             }
+    //             // Fin de fichier : soit propre, soit dernier bloc incomplet
+    //             Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => break,
+    //             Err(e) => return Err(e),
+    //         }
+    //     }
 
-        println!("{count} rapports lus");
-        Ok(())
-    }
+    //     println!("{count} rapports lus");
+    //     Ok(())
+    // }
 
 // *** FM RADIO FUNCTIONS ***
     fn save_services(& self, services: &[Service]) -> Result<(), Box<dyn std::error::Error>> {
@@ -1210,27 +1461,35 @@ impl MyApp {
 
         if group_type == 0x40 {
             let mut hour  = f32::from(rdsd_h & 0xF0) / 16.0 + f32::from(rdsc_l & 0x01) * 16.0;
+            // println!("hour: {}", hour);
             let mut minute  = f32::from(rdsd_l & 0xC0) / 64.0 + f32::from(rdsd_h & 0x0F) * 4.0;
+            // println!("minute f32: {}", minute);
             let local_time = f32::from(rdsd_l & 0x20);
+            // println!("local time: {}", local_time);
             let local_time_offset = f32::from(rdsd_l & 0x1F) * 30.0;
-            let minute_temp = hour * 60.0 + minute;
+            // println!("local time offset: {}", local_time_offset);
+            let minute_temp = (hour * 60.0) + minute;
+            // println!("minute temp: {}", minute_temp);
 
             if local_time == 0.0 {
-                hour = (minute_temp + local_time_offset) / 60.0;
-                minute = minute_temp + local_time_offset - (hour * 60.0);
+                hour = ((minute_temp + local_time_offset) / 60.0).trunc();
+                minute = (minute_temp + local_time_offset) - (hour * 60.0);
                 if hour >= 24.0 {
                     hour -= 24.0;
                 }
+                // println!("minute 0.0: {}", minute);
             } else {
-                hour = (minute_temp - local_time_offset) / 60.0;
-                minute = minute_temp - local_time_offset - (hour * 60.0);
+                hour = ((minute_temp - local_time_offset) / 60.0).trunc();
+                minute = (minute_temp - local_time_offset) - (hour * 60.0);
                 if hour < 0.0 {
                     hour += 24.0;
                 }
+                // println!("minute !0.0: {}", minute);
             }
 
-            self.time = format!("{:02}:{:02}", hour as u32, minute as u32);
-            // println!("Time: {}", self.time);
+            self.time = format!("{:02}:{:02} ", hour as u32, minute as u32);
+            // println!("Minute: {}", minute);
+            println!("Time: {}", self.time);
 
             // let mjd: i32 = ((((i32::from)rdsd_h * 256) + (i32::from(rdsd_l & 0xFE)) / 2) + (i32::from(rdsd_l & 0x03) * 32768);
             let mjd = (i32::from(rdsc_h) * 256 + i32::from(rdsc_l & 0xFE)) / 2  + i32::from(rdsb_l & 0x03) * 32768;
@@ -1240,32 +1499,32 @@ impl MyApp {
 
     }
 
-    fn seek_down(&mut self) {
-        self.message = "Seek Down clicked".to_owned();
-    }
-    fn seek_up(&mut self) {
-        self.message = "Seek Up clicked".to_owned();
-    }
+    // fn seek_down(&mut self) {
+    //     self.message = "Seek Down clicked".to_owned();
+    // }
+    // fn seek_up(&mut self) {
+    //     self.message = "Seek Up clicked".to_owned();
+    // }
     fn tune_down(&mut self) {
         self.message = "Tune Down clicked".to_owned();
     }
     fn tune_up(&mut self) {
         self.message = "Tune Up clicked".to_owned();
     }
-    fn on_mono_changed(&mut self) {
-        self.message = if self.mono {
-            "Stereo".to_owned()
-        } else {
-            "Mono".to_owned()
-        };
-    }
-    fn on_mute_changed(&mut self) {
-        self.message = if self.mute {
-            "Mute".to_owned()
-        } else {
-            "Sound".to_owned()
-        };
-    }
+    // fn on_mono_changed(&mut self) {
+    //     self.message = if self.mono {
+    //         "Stereo".to_owned()
+    //     } else {
+    //         "Mono".to_owned()
+    //     };
+    // }
+    // fn on_mute_changed(&mut self) {
+    //     self.message = if self.mute {
+    //         "Mute".to_owned()
+    //     } else {
+    //         "Sound".to_owned()
+    //     };
+    // }
     fn date_fn(&self, mjd: i32) -> String {
         let week = vec!["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
             let k: i32;
@@ -1289,57 +1548,60 @@ impl MyApp {
             let date_str = format!("{} {:02}/{:02}/{:04}", day_str, (day as u32).to_string(), (month as u32).to_string(), (year as u32).to_string());
             return date_str;
     }
+    
+    
+    
     // *** DAB RADIO FUNCTIONS ***
-    fn open_dab(&mut self) {
-        let cmd = make_cmd(0x01, &[(2, 0x02), (5, 0x09), (6, 0xF2)]);
-        let _ = self.send(cmd);
-        let cmd = make_cmd(0x081, &[(2, 0x00), (3, 23), (4, 0x00), (5, 0x01), (6, 0xF2), (7, 0x00), (8, 0x00), (9, 0x08), (10, 0x00), (11, 0xFE), (12, 0x01), (13, 0x00), (14, 0x00), (15, 0x00)]);
-        let _ = self.send(cmd);
-        // self.buffer_out[1] = 0x01;
-        // self.buffer_out[2] = 0x02;
-        // self.buffer_out[5] = 0x09;
-        // self.buffer_out[6] = 0xF2;
-        // self.hid_to_send(&self.buffer_out);
-        // self.read_device(); // loop
-    }
+    // fn open_dab(&mut self) {
+    //     let cmd = make_cmd(0x01, &[(2, 0x02), (5, 0x09), (6, 0xF2)]);
+    //     let _ = self.send(cmd);
+    //     let cmd = make_cmd(0x081, &[(2, 0x00), (3, 23), (4, 0x00), (5, 0x01), (6, 0xF2), (7, 0x00), (8, 0x00), (9, 0x08), (10, 0x00), (11, 0xFE), (12, 0x01), (13, 0x00), (14, 0x00), (15, 0x00)]);
+    //     let _ = self.send(cmd);
+    //     // self.buffer_out[1] = 0x01;
+    //     // self.buffer_out[2] = 0x02;
+    //     // self.buffer_out[5] = 0x09;
+    //     // self.buffer_out[6] = 0xF2;
+    //     // self.hid_to_send(&self.buffer_out);
+    //     // self.read_device(); // loop
+    // }
 
-    fn scan(&mut self) {
-        self.message_dab = "Scan clicked".to_owned();
-        self.scan_loading = true;
-        self.scan_command = true;
-        if let Err(e) = self.test("capture_dab.bin") {
-            eprintln!("Erreur de lecture de capture.bin : {e}");
-        }
-    }
+    // fn scan(&mut self) {
+    //     self.message_dab = "Scan clicked".to_owned();
+    //     self.scan_loading = true;
+    //     self.scan_command = true;
+    //     if let Err(e) = self.test("capture_dab.bin") {
+    //         eprintln!("Erreur de lecture de capture.bin : {e}");
+    //     }
+    // }
 
-    fn on_mono_dab_changed(&mut self) {
-        self.message_dab = if self.mono_dab {
-            "Stereo".to_owned()
-        } else {
-            "Mono".to_owned()
-        };
-    }
+    // fn on_mono_dab_changed(&mut self) {
+    //     self.message_dab = if self.mono_dab {
+    //         "Stereo".to_owned()
+    //     } else {
+    //         "Mono".to_owned()
+    //     };
+    // }
 
-    fn on_mute_dab_changed(&mut self) {
-        self.message_dab = if self.mute_dab {
-            "Mute".to_owned()
-        } else {
-            "Sound".to_owned()
-        };
-    }
+    // fn on_mute_dab_changed(&mut self) {
+    //     self.message_dab = if self.mute_dab {
+    //         "Mute".to_owned()
+    //     } else {
+    //         "Sound".to_owned()
+    //     };
+    // }
 
     fn on_title_artist_changed(&mut self) {
         if self.title_artist {
             if let Some((left, right)) = self.dynamic_label.split_once(" - ") {
-            self.title = left.to_string();
-            self.artist = right.to_string();
+            self.artist = left.to_string();
+            self.title = right.to_string();
             self.message_dab = String::from("Title and Artist are separate");
             } else {
                 self.message_dab = String::from("Separation impossible");
             }
         } else {
-            self.title = String::from("");
-            self.artist = String::from(&self.dynamic_label);
+            self.artist = String::from("");
+            self.title = String::from(&self.dynamic_label);
             self.message_dab = String::from("Title and Artist are together");
         }
     }
@@ -1590,6 +1852,8 @@ impl MyApp {
                     egui::ColorImage::from_rgba_unmultiplied(taille, rgba.as_raw());
                 self.texture =
                     Some(ctx.load_texture("mon_image", color_image, Default::default()));
+                self.image_bytes.clear();
+                std::fs::write("recu.jpg", b"").unwrap();
             }
             Err(e) => eprintln!("Décodage impossible : {e}"),
         }
@@ -1676,6 +1940,7 @@ impl MyApp {
                             // let result = String::from("");
                             // let result: Vec<u8> = Vec::new();
                             // let mut result: Vec<u8> = Vec::with_capacity(1024);
+                            // self.image_bytes.clear();
                             self.index_image = 0;
                             if self.image_start {
                                 self.index_image = u32::from(buffer[31]) + 1;
@@ -1742,11 +2007,12 @@ impl MyApp {
                             0x74 => {
                                 if self.image_start {
                                     // let mut result: Vec<u8> = Vec::with_capacity(1024);
+                                    // self.image_bytes.clear();
+                                    // std::fs::write("recu.jpg", b"").unwrap();
                                     if self.sls_length > 32 {
                                         for it in 8..40 {
                                             // result.push(buffer[it]);
                                             self.image_bytes.push(buffer[it]);
-                                            
                                         }
                                         self.sls_length -= 32;
                                     } else {
@@ -1789,10 +2055,10 @@ impl MyApp {
 
 impl Default for MyApp {
     fn default() -> Self {
-        let presets = match load_items("stations.json") {
+        let stations = match load_stations("stations_new.json") {
             Ok(p) => p,
             Err(e) => {
-                eprintln!("Impossible de charger presets.json : {e}");
+                eprintln!("Impossible de charger stations_new.json : {e}");
                 Vec::new() // ou vec![] avec quelques presets par défaut
             }
         };
@@ -1808,24 +2074,23 @@ impl Default for MyApp {
             status: "No connected".into(),
             rx_count: 0,
             last_report: Vec::new(),
-            buffer_out: vec![0; 40],
-            presets,
-            preset_name: String::new(),
+            // buffer_out: vec![0; 40],
+            stations,
+            // station_name: String::new(),
             // preset_name:  String::from(""),
-            // presets: vec![
-            //     Preset { id: 0, channel: 89.6, enable: true, name: "INTER".to_string() },
-            //     Preset { id: 1, channel: 95.4, enable: true, name: "LENGADOC".to_string() },
-            //     ],
             services,
+            selected_service: None,
             service_name: String::new(),
             page: Page::FmRadio,
             threshold: 17,
+            selected_station: None,
             device: String::from("USB HID Device"),
             status1: String::from("Tuner not connected"),
             status2: String::from(""),
             status3: String::from("No active"),
             status4: String::from(""),
-            frequency: 0.0,
+            on_fm: false,
+            frequency: 89.6,  // Inter
             program_id: String::from(""),
             program_type: String::from(""),
             ps1: String::from("  "),
@@ -1855,16 +2120,17 @@ impl Default for MyApp {
             // soft_mute: 0,
             high_cut: 0.0,
             soft_mute_attenuation: 0,
-            mono: false,
-            mute: false,
+            mono_fm: false,
+            mute_fm: false,
             output: String::from(""),
             volume: 0,
-            emphasis:  String::from(""),
+            emphasis:  String::from("Europe"),
             show_settings: false,
             dark_mode: false,
             selected_page:  String::from(""),
             message: String::from("FM"),
             // DAB
+            on_dab: false,
             new_services: Vec::with_capacity(60),
             service_list_not_available: false,
             // service: String::from(""),
@@ -1874,7 +2140,7 @@ impl Default for MyApp {
             eid: String::from(""),
             service_id: String::from(""),
             component_id: String::from(""),
-            chemin_image: String::from("C:/Users/alain/Documents/Rust/radio3/picture.jpg"),
+            path_image: String::from("C:/Users/alain/Documents/Rust/radio3/src/assets/dab_default.jpg"),
             index_image: 0,
             picture_name: String::from("Name of this picture"),
             current_service: String::from("DAB+"),
@@ -1902,7 +2168,7 @@ impl Default for MyApp {
             new_image_ready: false,
             dls_type: 0,
             dls_length: 0,
-            dynamic_label: String::from("LEAN ON ME - THOMAS ENHCO / STEPHANE KERECKI"),
+            dynamic_label: String::from(""),
             pad_data_type: 0,
             pay_load_length:0,
             mot_sls_type:0,
@@ -1926,14 +2192,12 @@ impl Default for MyApp {
 
 impl eframe::App for MyApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        // self.device = "USB HID Device";
 
         let reports: Vec<Vec<u8>> = self
             .hid
             .as_ref()
             .map(|h| h.resp_rx.try_iter().collect())
             .unwrap_or_default();
-
         for resp in reports {
             self.rx_count += 1;
             // self.handle_report(&resp);
@@ -1944,7 +2208,7 @@ impl eframe::App for MyApp {
         let panel_frame = 
             egui::Frame::side_top_panel(ui.style()).inner_margin(egui::Margin::symmetric(16, 12));
 
-        // TOP Panel
+// TOP PANEL
         egui::Panel::top("top_panel")
             .exact_size(50.0)
             .frame(panel_frame)
@@ -1956,7 +2220,7 @@ impl eframe::App for MyApp {
                 });
             });
 
-        // Bottom Panel
+// BOTTOM PANEL
         egui::Panel::bottom("bottom_panel")
             .frame(panel_frame)
             .show(ui, |ui| {
@@ -1974,8 +2238,7 @@ impl eframe::App for MyApp {
                     });
                 });
             });
-
-        // Left Panel
+// LEFT PANEL
         egui::Panel::left("left_panel")
             .resizable(false)
             .show(ui, |ui| {
@@ -1991,14 +2254,13 @@ impl eframe::App for MyApp {
                 }
             });
 
-        // Main Content
-        // self.threshold = 17;
+// MAIN CONTENT WINDOW
         egui::CentralPanel::default().show(ui, |ui| match self.page {
             Page::FmRadio => self.page1_ui(ui),
             Page::DabRadio => self.page2_ui(ui),
         });
 
-        // Settings Windows
+// SETTINGS WINDOW
         if self.show_settings {
             egui::Window::new("Settings")
             .collapsible(false)
@@ -2018,11 +2280,10 @@ impl eframe::App for MyApp {
             });
         }
 
-        // Scan Windows
+    // SCAN WINDOW
         if self.scan_loading {
             egui::Window::new("Scan")
             .collapsible(false)
-            // .open(&mut self.scan_loading)
             .show(ui, |ui| {
                 ui.add_space(FIELD_MARGIN);
                 ui.horizontal(|ui| {
@@ -2046,7 +2307,6 @@ impl eframe::App for MyApp {
                 });
 
                 // tab Tune Index, Frequency, Rssi, Valid, Nb Services
-                // ui.add(egui_extras::TableBuilder::new()
                 TableBuilder::new(ui)
                     .striped(true)
                     .resizable(true)
@@ -2078,7 +2338,6 @@ impl eframe::App for MyApp {
                             row.col(|ui| { ui.label(this_nb_services.to_string()); });
                         });
                     });
-                
 
                 if ui.button("Close Scan").clicked() {
                     self.rows_scan.clear();
@@ -2087,17 +2346,6 @@ impl eframe::App for MyApp {
                     // ui.label("Scan closed");
                 }
                 if ui.button("Save Services List and Close Scan").clicked() {
-                    // let new_service = Service {
-                    //     service_name: String::from("ALPES 1 GRENOBLE"),
-                    //     service_id: String::from("0x0000F431"),
-                    //     component_id: String::from("0x01FE000D"),
-                    //     tune_index: String::from("18"),
-                    //     tune_frequency: String::from("206352"),
-                    //     eid: String::from("0x4AF0 "),
-                    //     component_label: String::from("Grenoble-Local  "),
-                    //     preset: String::from(""),
-                    // };
-                    // self.new_services.push(new_service);
                     if let Err(e) = self.save_services(&self.new_services) {
                         eprintln!("Erreur d'enregistrement : {e}");
                     }
@@ -2107,7 +2355,7 @@ impl eframe::App for MyApp {
                 }
             });
         }
-
+// SERVICE LIST NOT AVAILABLE WINDOW
         if self.service_list_not_available {
             egui::Window::new("DAB+ ERROR")
             .collapsible(false)
@@ -2120,7 +2368,7 @@ impl eframe::App for MyApp {
                 }
             });
         }
-
+// ENSEMBLE WINDOW
         if self.ensemble {
             egui::Window::new("New ensemble")
             .collapsible(false)

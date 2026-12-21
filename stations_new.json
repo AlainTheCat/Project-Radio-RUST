@@ -1,0 +1,92 @@
+{
+    "1": { 
+        "id": 0,
+        "channel": 89.6,
+        "enable": true,
+        "name": "  INTER  "
+    },
+    "2": { 
+        "id": 1,
+        "channel": 95.4,
+        "enable": true,
+        "name": "LENGADOC" 
+    },
+    "3": {
+        "id": 2,
+        "channel": 90.1,
+        "enable": true,
+        "name": "  FUN   "
+    },
+    "4": {
+        "id": 3,
+        "channel": 104.5,
+        "enable": true,
+        "name": " LODEVE"
+    },
+    "5": {
+        "id": 4,
+        "channel": 91.2,
+        "enable": true,
+        "name": "  RTL  "
+    },
+    "6": {
+        "id": 5,
+        "channel": 97.3,
+        "enable": true,
+        "name": "MUSIQUE "
+    },
+    "7": {
+        "id": 6,
+        "channel": 99.1,
+        "enable": true,
+        "name": "NOSTALGI"
+    },
+    "8": {
+        "id": 7,
+        "channel": 100.8,
+        "enable": true,
+        "name": "RIRE & C"
+    },
+    "9": {
+        "id": 8,
+        "channel": 99.9,
+        "enable": true,
+        "name": "  RMC   "
+    },
+    "10": {
+        "id": 9,
+        "channel": 103.6,
+        "enable": true,
+        "name": "ICI.HE R"
+    },
+    "11": {
+        "id": 10,
+        "channel": 105.1,
+        "enable": true,
+        "name": "  INFO  "
+    },
+    "12": {
+        "id": 11,
+        "channel": 88.7,
+        "enable": true,
+        "name": "CULTURE"
+    },
+    "13": {
+        "id": 13,
+        "channel": 98.1,
+        "enable": true,
+        "name": " TOTEM  "
+    },
+    "14": {
+        "id": 14,
+        "channel": 101.4,
+        "enable": true,
+        "name": "  RFM   "
+    },
+    "15": {
+        "id": 15,
+        "channel": 89.6,
+        "enable": false,
+        "name": "FR INTER "
+    }
+}
