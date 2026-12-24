@@ -323,8 +323,9 @@ struct MyApp {
 
     // Ensemble Window
     ensemble: bool,
-    ensemble_progress: f32,
-
+    ensemble_progress: u32,
+    ensemble_start: Option<Instant>,
+    ensemble_duration: Duration,         // ex. Duration::from_secs(10)
 }
 
 impl MyApp {
@@ -1429,8 +1430,10 @@ impl MyApp {
         self.fic_quality_dab = 0;
         self.bit_rate = 0;
         self.sample_rate = 0.0;
-        self.ensemble_progress = 0.0;
+        self.ensemble_progress = 0;
         self.ensemble = true;
+        self.ensemble_start = Some(Instant::now());
+        self.ensemble_duration = Duration::from_secs(1);
 
     }
 
@@ -1790,7 +1793,9 @@ impl Default for MyApp {
 
             // Ensemble Window
             ensemble: false,
-            ensemble_progress: 0.0,
+            ensemble_progress: 0,
+            ensemble_duration: Duration::from_secs(1),
+            ensemble_start: None,
         }
     }
 }
@@ -1973,25 +1978,61 @@ impl eframe::App for MyApp {
             });
         }
 // ENSEMBLE WINDOW
-        if self.ensemble {
-            egui::Window::new("New ensemble")
-            .collapsible(false)
-            .show(ui.ctx(), |ui| {
-                ui.add_space(FIELD_MARGIN);
-                ui.horizontal(|ui| {
-                    ui.label("Tuning for a new ensemble");
-                    let ensemble_progress_str = self.ensemble_progress.to_string();
-                    ui.add(egui::ProgressBar::new(self.ensemble_progress as f32 / 100.0).show_percentage()
-                    .desired_width(200.0)
-                    .text(format!(": {ensemble_progress_str} %"))
-                    );
+        // if self.ensemble {
+        //     egui::Window::new("New ensemble")
+        //     .collapsible(false)
+        //     .show(ui.ctx(), |ui| {
+        //         ui.add_space(FIELD_MARGIN);
+        //         ui.horizontal(|ui| {
+        //             ui.label("Tuning for a new ensemble");
+        //             let ensemble_progress_str = self.ensemble_progress.to_string();
+        //             ui.add(egui::ProgressBar::new(self.ensemble_progress as f32 / 100.0).show_percentage()
+        //             .desired_width(200.0)
+        //             .text(format!(": {ensemble_progress_str} %"))
+        //             );
 
-                    if ui.button("Close").clicked() {
-                        self.ensemble = false;
-                    }
-                });
+        //             if ui.button("Close").clicked() {
+        //                 self.ensemble = false;
+        //             }
+        //         });
+        //     });
+        // }
+
+        if self.ensemble {
+    // Calcul de l'avancement à partir du temps écoulé
+    let fraction = match self.ensemble_start {
+        Some(t) => (t.elapsed().as_secs_f32() / self.ensemble_duration.as_secs_f32()).min(1.0),
+        None => 0.0,
+    };
+    self.ensemble_progress = (fraction * 100.0) as u32;
+    let done = fraction >= 1.0;
+
+    // Tant que ce n'est pas fini, on redemande une frame régulièrement
+    if !done {
+        ui.ctx().request_repaint_after(Duration::from_millis(50));
+    }
+
+    egui::Window::new("New ensemble")
+        .collapsible(false)
+        .show(ui.ctx(), |ui| {
+            ui.add_space(FIELD_MARGIN);
+            ui.horizontal(|ui| {
+                ui.label("Tuning for a new ensemble");
+                ui.add(
+                    egui::ProgressBar::new(fraction)
+                        .show_percentage()
+                        .desired_width(200.0)
+                        .text(format!(": {} %", self.ensemble_progress)),
+                );
+
+                let label = if done { "Close" } else { "Cancel" };
+                if ui.button(label).clicked() {
+                    self.ensemble = false;
+                    self.ensemble_start = None;
+                }
             });
-        }
+        });
+}
     }
 }
 
