@@ -3,8 +3,7 @@ use egui_extras::{Column, TableBuilder};
 use serde::{Serialize,Deserialize};
 use std::error::Error;
 use std::fs;
-use std::io::{BufReader, Read};
-use std::io::{BufWriter, Write};
+use std::io::{BufReader, Read, Write};
 use std::time::{Duration, Instant};
 use std::collections::BTreeMap;
 
@@ -816,10 +815,22 @@ impl MyApp {
                 ui.image(tex); // ou ui.add(egui::Image::new(tex).max_width(400.0))
             } else {
                 // self.path_image = String::from("C:/Users/alain/Documents/Rust/radio3/src/assets/dab_default.jpg");
-                let uri = format!("file:///{}", self.path_image);
+                // let uri = format!("file:///{}", self.path_image);
+                // Path relative to the executable
+                // let abs = std::env::current_exe()
+                //     .unwrap()
+                //     .parent()
+                //     .unwrap()
+                //     .join(&self.path_image);
+
+                // let uri = format!("file://{}", abs.display());
+                // ui.add(
+                // egui::Image::new(uri)
+                //     .fit_to_exact_size(egui::vec2(320.0, 240.0)),
+                // );
                 ui.add(
-                egui::Image::new(uri)
-                    .fit_to_exact_size(egui::vec2(320.0, 240.0)),
+                    egui::Image::new(egui::include_image!("assets/dab_default.jpg"))
+                        .fit_to_exact_size(egui::vec2(320.0, 240.0)),
                 );
             }
         ui.add_space(FIELD_MARGIN);
@@ -1784,7 +1795,7 @@ impl Default for MyApp {
             eid: String::from(""),
             service_id: String::from(""),
             component_id: String::from(""),
-            path_image: String::from("C:/Users/alain/Documents/Rust/radio3/src/assets/dab_default.jpg"),
+            path_image: String::from("assets/dab_default.jpg"),
             index_image: 0,
             picture_name: String::from("Name of this picture"),
             current_service: String::from("DAB+"),
@@ -2143,7 +2154,6 @@ fn main() -> Result<(), eframe::Error> {
     // Icon embedded in the executable (PNG, ideally 256x256)
     let icon = eframe::icon_data::from_png_bytes(include_bytes!("assets/dab_red.png"))
         .expect("Invalid PNG icon");
-
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("My Radio FM and DAB+") 
