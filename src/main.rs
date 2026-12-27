@@ -767,9 +767,10 @@ impl MyApp {
                 );
         });
 // DATE & TIME
-        ui.label("Date and Time: ");
+        ui.add_space(FIELD_MARGIN);
         ui.horizontal(|ui| {
             let mut date_time_ref:&str = &self.date_time;
+            ui.label("Date and Time: ");
             ui.add(
                 egui::TextEdit::singleline(&mut date_time_ref)
                 .desired_width(600.0),
@@ -814,20 +815,6 @@ impl MyApp {
             if let Some(tex) = &self.texture {
                 ui.image(tex); // ou ui.add(egui::Image::new(tex).max_width(400.0))
             } else {
-                // self.path_image = String::from("C:/Users/alain/Documents/Rust/radio3/src/assets/dab_default.jpg");
-                // let uri = format!("file:///{}", self.path_image);
-                // Path relative to the executable
-                // let abs = std::env::current_exe()
-                //     .unwrap()
-                //     .parent()
-                //     .unwrap()
-                //     .join(&self.path_image);
-
-                // let uri = format!("file://{}", abs.display());
-                // ui.add(
-                // egui::Image::new(uri)
-                //     .fit_to_exact_size(egui::vec2(320.0, 240.0)),
-                // );
                 ui.add(
                     egui::Image::new(egui::include_image!("assets/dab_default.jpg"))
                         .fit_to_exact_size(egui::vec2(320.0, 240.0)),
@@ -953,12 +940,17 @@ impl MyApp {
         });
 // VOLUME DAB+
         ui.add_space(FIELD_MARGIN);
-        let volume_changed = ui.add(egui::Slider::new(&mut self.volume, 1..=60).text("Volume"));
-        if volume_changed.changed() {
-            let volume: u8 = (self.volume as u8) * 2;
-            let cmd = make_cmd(0x013, &[(2, 0x00), (3, 0x00), (4, 0x03), (5, volume), (6, 0x00), (7, 0x00), (8, 0x00), (9, 0x00), (10, 0x00), (11, 0x00), (12, 0x01), (13, 0x00), (14, 0x00), (15, 0x00)]);
-            let _ = self.send(cmd);
-        }
+        ui.scope(|ui| {
+            ui.spacing_mut().slider_width = (ui.available_width() - 150.0).max(100.0);
+            let response = ui.add(egui::Slider::new(&mut self.volume, 0..=60)
+                .text("Volume"),
+            );
+            if response.drag_stopped() {
+                let volume: u8 = (self.volume as u8) * 2;
+                let cmd = make_cmd(0x013, &[(2, 0x00), (3, 0x00), (4, 0x03), (5, volume), (6, 0x00), (7, 0x00), (8, 0x00), (9, 0x00), (10, 0x00), (11, 0x00), (12, 0x00), (13, 0x00), (14, 0x00), (15, 0x00)]);
+                let _ = self.send(cmd);
+            }
+        });
 // AUDIO INFO
         ui.add_space(FIELD_MARGIN);
         ui.label("Audio Info:: ");
@@ -1305,8 +1297,8 @@ impl MyApp {
     fn on_title_artist_changed(&mut self) {
         if self.title_artist {
             if let Some((left, right)) = self.dynamic_label.split_once(" - ") {
-            self.artist = left.to_string();
-            self.title = right.to_string();
+            self.artist = right.to_string();
+            self.title = left.to_string();
             self.message_dab = String::from("Title and Artist are separate");
             } else {
                 self.message_dab = String::from("Separation impossible");
@@ -1589,9 +1581,14 @@ impl MyApp {
                                 self.title = format!(" {title}");
                                 self.artist = format!(" {artist}");
                             } else {
-                                let artist_title = &self.dynamic_label;
-                                self.title = format!(" ");
-                                self.artist = format!(" {artist_title}");
+                                self.on_title_artist_changed();
+                                // if self.title_artist {
+                                //     self.soft_labels_artist_title();
+                                // } else {
+                                //     let artist_title = &self.dynamic_label;
+                                //     self.title = format!(" ");
+                                //     self.artist = format!(" {artist_title}");
+                                // }
                             }
                         },
                         0x92 => {
@@ -1608,9 +1605,14 @@ impl MyApp {
                                 self.title = format!(" {title}");
                                 self.artist = format!(" {artist}");
                             } else {
-                                let artist_title = &self.dynamic_label;
-                                self.title = format!("  ");
-                                self.artist = format!(" {artist_title}");
+                                self.on_title_artist_changed();
+                                // if self.title_artist {
+                                //     self.soft_labels_artist_title();
+                                // } else {
+                                //     let artist_title = &self.dynamic_label;
+                                //     self.title = format!(" ");
+                                //     self.artist = format!(" {artist_title}");
+                                // }
                             }
                         },
                         _ => (),
@@ -1706,8 +1708,6 @@ impl MyApp {
             }
         }
     }
-
-
 
 }
 
@@ -2020,19 +2020,19 @@ impl eframe::App for MyApp {
                     let scan_progress_str = self.scan_progress.to_string();
                     ui.add(egui::ProgressBar::new(self.scan_progress as f32 / 100.0)
                     .show_percentage()
-                    .desired_width(200.0)
+                    .desired_width(150.0)
                     .text(format!("Scan : {scan_progress_str} %"))
                     );
                     let mut scanning_ref: &str = &self.scanning;
                     ui.add(
                         egui::TextEdit::singleline(&mut scanning_ref)
-                        .desired_width(100.0),
+                        .desired_width(120.0),
                     );
-                    ui.label("Total number of services: ");
+                    ui.label("Total services: ");
                     let mut total_services_ref: &str = &self.total_services.to_string();
                     ui.add(
                         egui::TextEdit::singleline(&mut total_services_ref)
-                        .desired_width(100.0),
+                        .desired_width(120.0),
                     );
                 });
 
