@@ -1,0 +1,62 @@
+{
+    "1": {
+        "channel": "89.6",
+        "name": "  INTER  "
+    },
+    "2": {
+        "channel": "95.4",
+        "name": "LENGADOC"
+    },
+    "3": {
+        "channel": "90.1",
+        "name": "  FUN   "
+    },
+    "4": {
+        "channel": "104.5",
+        "name": " LODEVE"
+    },
+    "5": {
+        "channel": "91.2",
+        "name": "  RTL  "
+    },
+    "6": {
+        "channel": "97.3",
+        "name": "MUSIQUE "
+    },
+    "7": {
+        "channel": "99.1",
+        "name": "NOSTALGI"
+    },
+    "8": {
+        "channel": "100.8",
+        "name": "RIRE & C"
+    },
+    "9": {
+        "channel": "99.9",
+        "name": "  RMC   "
+    },
+    "10": {
+        "channel": "103.6",
+        "name": "ICI.HE R"
+    },
+    "11": {
+        "channel": "105.1",
+        "name": "  INFO  "
+    },
+    "12": {
+        "channel": "88.7",
+        "name": "CULTURE"
+    },
+    "13": {
+        "channel": "101.4",
+        "name": "  RFM   "
+    },
+    "14": {
+        "channel": "98.1",
+        "name": "TOTEM   "
+    },
+    "15": {
+        "channel": "105.9",
+        "name": "  RTS   "
+    }
+}

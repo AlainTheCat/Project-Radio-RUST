@@ -94,14 +94,13 @@ struct HidLink {
     resp_rx: Receiver<Vec<u8>>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 struct Station {
-    id: u32,
-    channel: f32,
-    enable: bool,
+    #[serde(rename = "channel")]
+    channel: String,
+    #[serde(rename = "name")]
     name: String,
 }
-
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct Service {
@@ -257,6 +256,8 @@ struct MyApp {
     output: String,
     volume: u32,
     stations: Vec<Station>,
+    add_station: bool,
+    remove_station: bool,
     emphasis: String,
     message: String,
 
@@ -476,6 +477,18 @@ impl MyApp {
             let _ = self.send(cmd);
         }
         });
+// CRUD STATION
+         ui.add_space(FIELD_MARGIN);
+         ui.horizontal(|ui| {
+            if ui.button("Add this station").clicked() {
+                println!("Add this station");
+                self.add_station = true;
+             }
+             if ui.button("Remove this station").clicked() {
+                println!("Remove this station");
+                self.remove_station = true;
+             }
+         });
 // DATE & TIME
         ui.add_space(FIELD_MARGIN);
         ui.horizontal(|ui|{
@@ -663,7 +676,8 @@ impl MyApp {
         if self.selected_station != previous_station {
             if let Some(i) = self.selected_station {
                 let station = &self.stations[i];
-                let freq = (station.channel * 100.0) as u64;
+                let channel: f32 = station.channel.parse().unwrap_or(0.0);
+                let freq = (channel * 100.0) as u64;
                 let freq1 = (freq & 0xFF) as u8;
                 let freq2 = ((freq & 0xFF00) >> 8) as u8 ;
                 let cmd = make_cmd(0x030, &[(2, 0x00), (3, freq1), (4, freq2), (5, 0x00), (6, 0x00), (7, 0x00), (8, 0x00), (9, 0x00), (10, 0x00), (11, 0x00), (12, 0x00), (13, 0x00), (14, 0x00), (15, 0x00)]);
@@ -968,16 +982,33 @@ impl MyApp {
         }
     }
 
-// *** FM RADIO FUNCTIONS ***
+    fn save_stations(& self, stations: &[Station]) -> Result<(), Box<dyn std::error::Error>> {
+    // Numbering starting from 1, in the order of the vector
+    let map: BTreeMap<u32, &Station> = stations
+        .iter()
+        .enumerate()
+        .map(|(i, s)| (i as u32 + 1, s))
+        .collect();
+
+    // 4-space indentation
+    let mut buf = Vec::new();
+    let fmt = serde_json::ser::PrettyFormatter::with_indent(b"    ");
+    let mut sta = serde_json::Serializer::with_formatter(&mut buf, fmt);
+    map.serialize(&mut sta)?;
+
+    std::fs::write("stations_new2.json", buf)?;
+    Ok(())
+    }
+
     fn save_services(& self, services: &[Service]) -> Result<(), Box<dyn std::error::Error>> {
-    // Numérotation à partir de 1, dans l'ordre du vecteur
+    // Numbering starting from 1, in the order of the vector
     let map: BTreeMap<u32, &Service> = services
         .iter()
         .enumerate()
         .map(|(i, s)| (i as u32 + 1, s))
         .collect();
 
-    // Indentation de 4 espaces comme dans ton modèle
+    // 4-space indentation
     let mut buf = Vec::new();
     let fmt = serde_json::ser::PrettyFormatter::with_indent(b"    ");
     let mut ser = serde_json::Serializer::with_formatter(&mut buf, fmt);
@@ -985,8 +1016,10 @@ impl MyApp {
 
     std::fs::write("services_new.json", buf)?;
     Ok(())
-}
+    }
 
+
+// *** FM RADIO FUNCTIONS ***
     fn fm_rsq_status(&mut self, buffer: &[u8]) {
         let channel = (f32::from(buffer[11]) * 256.0 + f32::from(buffer[10])) / 100.0;
         self.frequency = channel;
@@ -1303,8 +1336,8 @@ impl MyApp {
     }
     
     fn system_state(&mut self, buffer: &[u8]) {
-        let product_name = self.decode(&buffer[10..=39]);
-        self.status1 = format!("{product_name} connected");
+        let product_name = self.decode(&buffer[10..39]);
+        self.status1 = format!("{product_name}connected");
 
         let image_system = u32::from(buffer[8]);
         match image_system {
@@ -1333,7 +1366,7 @@ impl MyApp {
         let pic_first_rev = u32::from(buffer[16]);
         let pic_second_rev = u32::from(buffer[17]);
         let pic_third_rev = u32::from(buffer[18]);
-        let firmware = format!("PIC Firmware revision : {pic_first_rev}.{pic_second_rev}.{pic_third_rev} - Si Firmware revision : {si_first_rev}.{si_second_rev}.{si_third_rev}");
+        let firmware = format!("PIC Firmware revision: {pic_first_rev}.{pic_second_rev}.{pic_third_rev} - Si Firmware revision : {si_first_rev}.{si_second_rev}.{si_third_rev}");
         self.status4 = String::from(firmware);
     }
 
@@ -1669,10 +1702,10 @@ impl MyApp {
 
 impl Default for MyApp {
     fn default() -> Self {
-        let stations = match load_stations("stations_new.json") {
+        let stations = match load_stations("stations_new2.json") {
             Ok(p) => p,
             Err(e) => {
-                eprintln!("Failed to load stations_new.json: {e}");
+                eprintln!("Failed to load stations_new2.json: {e}");
                 Vec::new() // ou vec![] avec quelques presets par défaut
             }
         };
@@ -1735,6 +1768,8 @@ impl Default for MyApp {
             output: String::from(""),
             volume: 0,
             emphasis:  String::from("Europe"),
+            add_station: false,
+            remove_station: false,
             show_settings: false,
             dark_mode: false,
             selected_page:  String::from(""),
@@ -1890,7 +1925,81 @@ impl eframe::App for MyApp {
             });
         }
 
-    // SCAN WINDOW
+// ADD STATIOM WINDOW
+        if self.add_station {
+            egui::Window::new("Add this station")
+            .collapsible(false)
+            .show(ui.ctx(), |ui| {
+                ui.label("Add this station !!!");
+                let station_name = &self.program_service;
+                let station_frequency = &self.frequency;
+                let label = format!("Name: {}, Frequency: {}", station_name, station_frequency);
+                let mut save = false;
+                ui.label(label);
+                ui.horizontal(|ui| {
+                    if ui.button("Save stations list and close").clicked() {
+                        println!("Registred station");
+                        let channel: String = station_frequency.to_string();
+                        let station_new = Station{
+                            channel: channel,
+                            name: station_name.clone(),
+                        };
+                        self.stations.push(station_new);
+                        // if let Err(e) = self.save_stations(&self.stations) {
+                        //     eprintln!("Recording error: {e}");
+                        // }
+                        self.add_station = false;
+                        save = true;
+                    }
+                    if ui.button("Cancel and close").clicked() {
+                        self.add_station = false;
+                    }
+                });
+                if save {
+                    if let Err(e) = self.save_stations(&self.stations) {
+                            eprintln!("Recording error: {e}");
+                    }
+                }
+            });
+        }
+
+// REMOVE STATION WINDOW
+        if self.remove_station {
+            egui::Window::new("Remove this station")
+                .collapsible(false)
+                .show(ui.ctx(), |ui| {
+                    let channel = self.frequency.to_string();
+                    // Index of the station saved with this frequency, if any
+                    let index = self.stations.iter().position(|s| s.channel == channel);
+
+                    match index {
+                        Some(i) => ui.label(format!(
+                            "Name: {}, Frequency: {}",
+                            self.stations[i].name, channel
+                        )),
+                        None => ui.label(format!("No station saved at {channel}")),
+                    };
+
+                    ui.horizontal(|ui| {
+                        // The button is greyed out if there is nothing to remove
+                        let remove = egui::Button::new("Remove and close");
+                        if ui.add_enabled(index.is_some(), remove).clicked() {
+                            if let Some(i) = index {
+                                self.stations.remove(i);
+                                if let Err(e) = self.save_stations(&self.stations) {
+                                    eprintln!("Recording error: {e}");
+                                }
+                            }
+                            self.remove_station = false;
+                        }
+                        if ui.button("Cancel and close").clicked() {
+                            self.remove_station = false;
+                        }
+                    });
+                });
+        }
+
+// SCAN WINDOW
         if self.scan_loading {
             egui::Window::new("Scan")
             .collapsible(false)
@@ -1978,61 +2087,41 @@ impl eframe::App for MyApp {
             });
         }
 // ENSEMBLE WINDOW
-        // if self.ensemble {
-        //     egui::Window::new("New ensemble")
-        //     .collapsible(false)
-        //     .show(ui.ctx(), |ui| {
-        //         ui.add_space(FIELD_MARGIN);
-        //         ui.horizontal(|ui| {
-        //             ui.label("Tuning for a new ensemble");
-        //             let ensemble_progress_str = self.ensemble_progress.to_string();
-        //             ui.add(egui::ProgressBar::new(self.ensemble_progress as f32 / 100.0).show_percentage()
-        //             .desired_width(200.0)
-        //             .text(format!(": {ensemble_progress_str} %"))
-        //             );
-
-        //             if ui.button("Close").clicked() {
-        //                 self.ensemble = false;
-        //             }
-        //         });
-        //     });
-        // }
-
         if self.ensemble {
-    // Calcul de l'avancement à partir du temps écoulé
-    let fraction = match self.ensemble_start {
-        Some(t) => (t.elapsed().as_secs_f32() / self.ensemble_duration.as_secs_f32()).min(1.0),
-        None => 0.0,
-    };
-    self.ensemble_progress = (fraction * 100.0) as u32;
-    let done = fraction >= 1.0;
+        // Progress is calculated based on the elapsed time
+        let fraction = match self.ensemble_start {
+            Some(t) => (t.elapsed().as_secs_f32() / self.ensemble_duration.as_secs_f32()).min(1.0),
+            None => 0.0,
+        };
+        self.ensemble_progress = (fraction * 100.0) as u32;
+        let done = fraction >= 1.0;
 
-    // Tant que ce n'est pas fini, on redemande une frame régulièrement
-    if !done {
-        ui.ctx().request_repaint_after(Duration::from_millis(50));
-    }
+        // As long as it is not finished, we periodically request another frame.
+        if !done {
+            ui.ctx().request_repaint_after(Duration::from_millis(50));
+        }
 
-    egui::Window::new("New ensemble")
-        .collapsible(false)
-        .show(ui.ctx(), |ui| {
-            ui.add_space(FIELD_MARGIN);
-            ui.horizontal(|ui| {
-                ui.label("Tuning for a new ensemble");
-                ui.add(
-                    egui::ProgressBar::new(fraction)
-                        .show_percentage()
-                        .desired_width(200.0)
-                        .text(format!(": {} %", self.ensemble_progress)),
-                );
+        egui::Window::new("New ensemble")
+            .collapsible(false)
+            .show(ui.ctx(), |ui| {
+                ui.add_space(FIELD_MARGIN);
+                ui.horizontal(|ui| {
+                    ui.label("Tuning for a new ensemble");
+                    ui.add(
+                        egui::ProgressBar::new(fraction)
+                            .show_percentage()
+                            .desired_width(200.0)
+                            .text(format!(": {} %", self.ensemble_progress)),
+                    );
 
-                let label = if done { "Close" } else { "Cancel" };
-                if ui.button(label).clicked() {
-                    self.ensemble = false;
-                    self.ensemble_start = None;
-                }
+                    let label = if done { "Close" } else { "Cancel" };
+                    if ui.button(label).clicked() {
+                        self.ensemble = false;
+                        self.ensemble_start = None;
+                    }
+                });
             });
-        });
-}
+        }
     }
 }
 
@@ -2060,7 +2149,7 @@ fn main() -> Result<(), eframe::Error> {
             .with_title("My Radio FM and DAB+") 
             .with_icon(icon)
             .with_app_id("my-application") // Useful on Linux/Wayland
-            .with_inner_size([900.0, 900.0]),
+            .with_inner_size([980.0, 980.0]),
         ..Default::default()
     };
 
